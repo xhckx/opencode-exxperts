@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "build": "vite build",
     "smoke": "tsx scripts/smoke.ts",
-    "smoke:commands": "tsx scripts/command-smoke.ts"
+    "smoke:commands": "tsx scripts/command-smoke.ts",
+    "conformance": "tsx test/conformance/run.ts"
   },
   "dependencies": {
     "@opencode/plugin": "2.2.5"

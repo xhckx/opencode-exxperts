@@ -26,9 +26,17 @@ Fixture-based behavior tests pinning upstream output; runner via tsx, no test fr
 (mirrors `scripts/smoke.ts` node:assert pattern). Add `npm run conformance` to
 `plugins/experts/package.json`.
 
-- [ ] 1.1 Harness skeleton: `test/conformance/run.ts` (runner), fixtures dir, `conformance` script
-- [ ] 1.2 Fixtures: upstream outputs for the algorithms being ported (scoring, ranking, recall,
-      sidecar merge/trim, budget settle math, archive reason wording, growth-slack rule,
+Status: renderer (`render.ts`) and ground-truth generator (`generate.ts`) are written; the
+generator emits `fixtures/recall.json` from the pinned upstream module. Runner and npm script
+are not yet built.
+
+- [x] 1.1a Renderer `test/conformance/render.ts` (doc set → local on-disk memory + archive text)
+- [x] 1.1b Ground-truth generator `test/conformance/generate.ts` (runs the pinned upstream pure
+      module, writes `fixtures/*.json`)
+- [ ] 1.1c Runner `test/conformance/run.ts` (loads fixtures, renders doc set, runs local
+      `recallText`, asserts order/total) + `conformance` npm script
+- [ ] 1.2 Fixtures: extend generator to cover every algorithm being ported (scoring, ranking,
+      recall, sidecar merge/trim, budget settle math, archive reason wording, growth-slack rule,
       consult trim markers)
 
 ## Phase 2 — implementation, in impact order (red → green, commit per step)

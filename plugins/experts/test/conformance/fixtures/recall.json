@@ -1,0 +1,129 @@
+{
+  "area": "recall",
+  "version": 1,
+  "cases": [
+    {
+      "id": "topic-match",
+      "docs": [
+        {
+          "id": "m-0001",
+          "source": "note",
+          "topic": "Überweisung",
+          "date": "2025-03-12",
+          "text": "Staffelrabatt ab 55.000 Euro Umsatz."
+        },
+        {
+          "id": "m-0002",
+          "source": "note",
+          "topic": "Mahnwesen",
+          "date": "2025-04-01",
+          "text": "Mahnungen laufen über SAP."
+        }
+      ],
+      "query": "Ueberweisung",
+      "expected": {
+        "order": [
+          "m-0001"
+        ],
+        "total": 1
+      }
+    },
+    {
+      "id": "number-fold",
+      "docs": [
+        {
+          "id": "m-0003",
+          "source": "note",
+          "date": "2025-05-01",
+          "text": "Der Betrag war 55.000 Euro."
+        },
+        {
+          "id": "m-0004",
+          "source": "note",
+          "date": "2025-06-01",
+          "text": "Der Preis ist 1.5k."
+        }
+      ],
+      "query": "55000",
+      "expected": {
+        "order": [
+          "m-0003"
+        ],
+        "total": 1
+      }
+    },
+    {
+      "id": "date-fold",
+      "docs": [
+        {
+          "id": "m-0005",
+          "source": "note",
+          "date": "2025-03-12",
+          "text": "Stand: 12. März 2025"
+        },
+        {
+          "id": "m-0006",
+          "source": "note",
+          "date": "2025-04-01",
+          "text": "Rechnung vom 01.04.2025"
+        }
+      ],
+      "query": "2025-03-12",
+      "expected": {
+        "order": [
+          "m-0005",
+          "m-0006"
+        ],
+        "total": 2
+      }
+    },
+    {
+      "id": "language-guess",
+      "docs": [
+        {
+          "id": "m-0007",
+          "source": "note",
+          "topic": "Rechnung",
+          "date": "2025-07-01",
+          "text": "Die Rechnung ist fällig."
+        },
+        {
+          "id": "m-0008",
+          "source": "note",
+          "topic": "Invoice",
+          "date": "2025-08-01",
+          "text": "The invoice is due."
+        }
+      ],
+      "query": "invoice",
+      "expected": {
+        "order": [
+          "m-0008"
+        ],
+        "total": 1
+      }
+    },
+    {
+      "id": "prefix-expand",
+      "docs": [
+        {
+          "id": "m-0009",
+          "source": "note",
+          "date": "2025-09-01",
+          "text": "Das Notebook ist neu."
+        },
+        {
+          "id": "m-0010",
+          "source": "note",
+          "date": "2025-10-01",
+          "text": "Die Notiz ist wichtig."
+        }
+      ],
+      "query": "note",
+      "expected": {
+        "order": [],
+        "total": 0
+      }
+    }
+  ]
+}
