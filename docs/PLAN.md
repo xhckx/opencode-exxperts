@@ -69,9 +69,13 @@ are written; the generator emits `fixtures/recall.json` from the pinned upstream
       the snapshot meta records the `archiveAppend` it took, `removeArchiveBlocks`
       takes exactly those lines back out (one occurrence per block, never an
       older line); `UndoResult.archiveBlocks` + German command message
-- [ ] 2.6 Growth slack 12 chars: `REVIEW_GROWTH_SLACK_CHARS = 12`, limit = sourceChars + 12;
-      refusal message names the rule; `REVIEW_MAX_OPS = 24`, `REVIEW_MAX_TEXT_CHARS = 2000`,
-      topic title 2–60 chars
+- [x] 2.6 Growth slack 12 chars: `REVIEW_GROWTH_SLACK_CHARS = 12`, limit = sourceChars + 12;
+      refusal message names the rule ("Review macht Notes kürzer — … sag denselben Punkt in
+      weniger Worten"); `REVIEW_MAX_OPS = 24` (batch refusal: nothing applied),
+      `REVIEW_MAX_TEXT_CHARS = 2000`, topic title 2–60 chars (no "#" marks, not punctuation);
+      rules live in `domain/lifecycle/ops.ts` and apply to add/update/supersede; prompts and
+      the review docstring state the rule; note ids are minted as before (a superseded id is
+      reused by its replacement — the archive keeps the historical row)
 - [ ] 2.7 Two-stage remember + density targets: `REMEMBER_TAIL_SHARE=0.3`,
       `REMEMBER_MARGIN_SHARE=0.1`, `REMEMBER_PART_NOTE_CEILING_TOKENS=1_500`,
       `REMEMBER_PART_PARALLELISM=3`, `REMEMBER_CEILING_STEP_TOKENS=250`,

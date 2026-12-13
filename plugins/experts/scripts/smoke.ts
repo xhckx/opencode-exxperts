@@ -33,7 +33,15 @@ import {
 } from "../src/storage/maintenance.js"
 import { emptyUse, type UseRecord } from "../src/storage/use.js"
 import { removeArchiveBlocks } from "../src/storage/archive.js"
-import { applyOps } from "../src/domain/lifecycle/ops.js"
+import {
+  applyOps,
+  REVIEW_MAX_OPS,
+  REVIEW_MAX_TEXT_CHARS,
+  REVIEW_GROWTH_SLACK_CHARS,
+  REVIEW_TOPIC_TITLE_MIN_CHARS,
+  REVIEW_TOPIC_TITLE_MAX_CHARS,
+  REVIEW_GROWTH_REFUSAL,
+} from "../src/domain/lifecycle/ops.js"
 import { applyProposal, proposalsFor, rejectProposal, undo, type LifecycleDeps } from "../src/domain/lifecycle/shared.js"
 import { remember } from "../src/domain/lifecycle/remember.js"
 import { memorize } from "../src/domain/lifecycle/memorize.js"
@@ -231,7 +239,7 @@ try {
   assert.deepEqual(opsShort.applied, ["update m-1"])
   assert.ok(getSection(opsShort.memory, "Notes").includes("- Kurz"))
   const opsGrow = applyOps(opsShort.memory, [{ op: "update", id: "m-1", text: "- Deutlich längere Fassung als vorher" }], "2026-03-05")
-  assert.ok(opsGrow.warnings.some((warning) => warning.includes("wachsen")))
+  assert.ok(opsGrow.warnings.some((warning) => warning.includes("Review macht Notes kürzer")))
   assert.ok(getSection(opsGrow.memory, "Notes").includes("- Kurz"))
   const opsDrop = applyOps(opsGrow.memory, [{ op: "drop", id: "m-1", reason: "veraltet" }], "2026-03-05")
   assert.equal(parseNotes(getSection(opsDrop.memory, "Notes")).length, 0)
@@ -239,6 +247,102 @@ try {
   assert.match(opsDrop.archiveBlocks[0] ?? "", /veraltet/)
   const opsAdd = applyOps(opsGrow.memory, [{ op: "add", topic: "Neu", text: "- Neue Note", kind: "practice" }], "2026-03-05")
   assert.equal(parseNotes(getSection(opsAdd.memory, "Notes")).length, 2)
+
+  // --- 2.6: growth slack, op/text caps, topic titles ---
+  assert.equal(REVIEW_MAX_OPS, 24)
+  assert.equal(REVIEW_MAX_TEXT_CHARS, 2000)
+  assert.equal(REVIEW_GROWTH_SLACK_CHARS, 12)
+  assert.equal(REVIEW_TOPIC_TITLE_MIN_CHARS, 2)
+  assert.equal(REVIEW_TOPIC_TITLE_MAX_CHARS, 60)
+  assert.equal(REVIEW_GROWTH_REFUSAL, "Review macht Notes kürzer")
+
+  // The rule is source plus the slack: a rewording that fits inside it is
+  // applied, and the first character beyond it is a refusal that names the rule.
+  const slackBase = [
+    "# Memory: Slack",
+    "",
+    "## Chronos",
+    "",
+    "## Notes",
+    "### A",
+    "<!-- e: id=m-1 kind=fact saved=2025-01-01 uses=0 -->",
+    "- Kurz",
+    "",
+    "## Open items",
+    "",
+    "## Waiting conversations",
+    "",
+  ].join("\n")
+  const slackFit = applyOps(slackBase, [{ op: "update", id: "m-1", text: "- Kurzer" }], "2026-03-05")
+  assert.deepEqual(slackFit.applied, ["update m-1"])
+  assert.ok(getSection(slackFit.memory, "Notes").includes("- Kurzer"))
+
+  // +13 over the source is the first refusal: source 6, limit 6+12=18, text 19.
+  const slackOver = applyOps(slackBase, [{ op: "update", id: "m-1", text: `- ${"x".repeat(17)}` }], "2026-03-05")
+  assert.equal(slackOver.applied.length, 0)
+  assert.ok(slackOver.warnings.some((warning) => warning.includes("Review macht Notes kürzer")))
+  assert.ok(slackOver.warnings.some((warning) => warning.includes("ist 19 Zeichen lang gegenüber 6")))
+  assert.ok(getSection(slackOver.memory, "Notes").includes("- Kurz"))
+
+  // A text longer than the cap is refused, and the growth rule is named too.
+  const tooLong = applyOps(slackBase, [{ op: "update", id: "m-1", text: `- ${"a".repeat(2000)}` }], "2026-03-05")
+  assert.equal(tooLong.applied.length, 0)
+  assert.ok(tooLong.warnings.some((warning) => warning.includes("der Text ist 2002 Zeichen")))
+  assert.ok(tooLong.warnings.some((warning) => warning.includes("höchstens 2000 Zeichen")))
+
+  // More ops than the cap refuse the whole batch: nothing is applied, and the
+  // message names the rule.
+  const manyOps = Array.from({ length: 25 }, (_unused, index) => ({
+    op: "add" as const,
+    topic: `Thema ${index}`,
+    text: "- Note",
+  }))
+  const tooMany = applyOps(slackBase, manyOps, "2026-03-05")
+  assert.equal(tooMany.applied.length, 0)
+  assert.equal(tooMany.memory, slackBase)
+  assert.ok(tooMany.warnings.some((warning) => warning.includes("es werden höchstens 24 angewendet")))
+
+  // A topic title is 2–60 characters, without "#" marks, and not punctuation.
+  const hashTitle = applyOps(slackBase, [{ op: "add", topic: "# Hack", text: "- Note" }], "2026-03-05")
+  assert.ok(hashTitle.warnings.some((warning) => warning.includes('ohne "#" Überschriftenzeichen')))
+  assert.equal(hashTitle.applied.length, 0)
+  const shortTitle = applyOps(slackBase, [{ op: "add", topic: "x", text: "- Note" }], "2026-03-05")
+  assert.ok(shortTitle.warnings.some((warning) => warning.includes("2–60 Zeichen")))
+  assert.equal(shortTitle.applied.length, 0)
+  const longTitle = "t".repeat(61)
+  const longTopic = applyOps(slackBase, [{ op: "add", topic: longTitle, text: "- Note" }], "2026-03-05")
+  assert.ok(longTopic.warnings.some((warning) => warning.includes("2–60 Zeichen")))
+  assert.equal(longTopic.applied.length, 0)
+  const punctTitle = applyOps(slackBase, [{ op: "add", topic: "::", text: "- Note" }], "2026-03-05")
+  assert.ok(punctTitle.warnings.some((warning) => warning.includes("Interpunktion")))
+  assert.equal(punctTitle.applied.length, 0)
+  const goodTitle = applyOps(slackBase, [{ op: "add", topic: "Thema", text: "- Note" }], "2026-03-05")
+  assert.deepEqual(goodTitle.applied, ["add m-2 (Thema)"])
+
+  // supersede is measured against what it replaces: the old note's text, and
+  // the same growth rule holds.
+  const supBase = [
+    "# Memory: Super",
+    "",
+    "## Chronos",
+    "",
+    "## Notes",
+    "### A",
+    "<!-- e: id=m-1 kind=fact saved=2025-01-01 uses=0 -->",
+    "- Alt",
+    "",
+    "## Open items",
+    "",
+    "## Waiting conversations",
+    "",
+  ].join("\n")
+  const supFit = applyOps(supBase, [{ op: "supersede", id: "m-1", topic: "Bestand", text: "- Neu" }], "2026-03-05")
+  // The old note leaves the live list, so the id is minted again: the archive
+  // keeps the historical row under the same id.
+  assert.deepEqual(supFit.applied, ["supersede m-1", "add m-1 (ersetzt m-1)"])
+  const supOver = applyOps(supBase, [{ op: "supersede", id: "m-1", topic: "Bestand", text: `- ${"x".repeat(17)}` }], "2026-03-05")
+  assert.ok(supOver.warnings.some((warning) => warning.includes("Review macht Notes kürzer")))
+  assert.ok(getSection(supOver.memory, "Notes").includes("- Alt"))
 
   const fatNotes = [
     "# Memory: Fat",

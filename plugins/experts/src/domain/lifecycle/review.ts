@@ -22,7 +22,7 @@ function isArchiveOp(op: WorkerOp): boolean {
   return op.op === "drop" || op.op === "archive"
 }
 
-/** Rewords and tidies Notes/Open items. Never grows text, never deletes. */
+/** Rewords and tidies Notes/Open items. Never deletes; text grows only within the 12-character slack. */
 export async function review(input: {
   deps: LifecycleDeps
   name: string

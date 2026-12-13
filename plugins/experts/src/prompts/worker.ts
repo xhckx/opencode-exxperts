@@ -144,7 +144,7 @@ export function memorizePrompt(input: MemorizePromptInput): string {
     "",
     "Antworte NUR mit einem JSON-Array von Ops. Möglich:",
     '- {"op":"add","topic":"…","text":"- …","kind":"practice|fact|event|closed","pinned":false}  neue Note',
-    '- {"op":"update","id":"m-3","text":"- …"}  vorhandene Note präzisieren (Text darf nicht länger werden)',
+    '- {"op":"update","id":"m-3","text":"- …"}  vorhandene Note präzisieren (Text darf höchstens 12 Zeichen länger werden)',
     '- {"op":"supersede","id":"m-2","text":"- …","topic":"…","kind":"…"}  alte Note ersetzen',
     '- {"op":"close","id":"o-1","reason":"…"}  offenen Punkt schließen',
     '- {"op":"drop","id":"m-4","reason":"…"}  Note ins Archiv (nie löschen)',
@@ -152,6 +152,7 @@ export function memorizePrompt(input: MemorizePromptInput): string {
     "Regeln:",
     "- Nur Wissen, das die Conversation trägt. Keine Erfindungen, keine Wiederholung bestehender Notes.",
     "- Existierende Notes (unten) wiederverwenden statt doppelt anzulegen; nur bei echter Änderung updaten.",
+    "- Höchstens 24 Ops; jeder Text höchstens 2000 Zeichen; ein Topic-Titel ist 2–60 Zeichen ohne \"#\"-Zeichen.",
     "- Fakten/Praktiken mit `kind` versehen; explizit vom Nutzer als wichtig markiertes mit `pinned:true`.",
     "- Keine leeren oder widersprüchlichen Ops; lieber fewer Ops.",
     "",
@@ -179,7 +180,7 @@ export function reviewPrompt(input: ReviewPromptInput): string {
     `Du bist der Review-Worker des Experten "${input.title}". Bestehende Notes sollen verdichtet und geglättet werden.`,
     "",
     "Antworte NUR mit einem JSON-Array von Ops. Möglich:",
-    '- {"op":"update","id":"m-1","text":"- …"}  präziser formulieren (kürzer oder gleich lang, nie länger)',
+    '- {"op":"update","id":"m-1","text":"- …"}  präziser formulieren (höchstens 12 Zeichen länger als das Alte)',
     archiveAllowed
       ? '- {"op":"drop","id":"m-2","reason":"…"}  erledigt/veraltet ins Archiv'
       : '- {"op":"close","id":"o-1","reason":"…"}  offenen Punkt schließen',
@@ -187,7 +188,8 @@ export function reviewPrompt(input: ReviewPromptInput): string {
     "Regeln:",
     "- Nichts löschen; nur umformulieren oder mit Grund archivieren.",
     "- Gepinnte Notes (`pin=true`) nur umformulieren, nie entpinnen und nie verlängern.",
-    "- Text darf nicht wachsen. Bei Unsicherheit: keine Op.",
+    "- Höchstens 24 Ops; jeder Text höchstens 2000 Zeichen; ein Topic-Titel ist 2–60 Zeichen ohne \"#\"-Zeichen.",
+    "- Text darf höchstens um 12 Zeichen wachsen. Bei Unsicherheit: keine Op.",
     "- Widersprüche auflösen, Dopplungen zusammenfassen (über `update` mit kürzerem Text).",
     input.depth === "wording"
       ? "- Tiefe ist `wording`: archivieren ist NICHT erlaubt; nur Updates und Schließen."
