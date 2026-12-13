@@ -1,3 +1,0 @@
-# Volles Memory-Modell mit Budget und Ranking
-
-Das Memory übernimmt exxperts vollständig: vier Sektionen (Chronos, Notes nach Topic, Open items, Waiting conversations), ein Token-Budget (Default 20.000, 10.000–80.000) und Rang-basierte Verdrängung ins Archiv mit Begründung, dazu Recall-Zähler. Ein schlankeres Modell (nur Notes + Waiting) wäre schneller gebaut, würde aber das Kernversprechen schwächen — Memory soll dichter werden, nicht nur größer, und Pins sowie Open items dürfen nie verloren gehen. Der Preis ist deutlich mehr Logik; deshalb wird das Budget erst nach einem funktionierenden Lifecycle scharfgeschaltet.

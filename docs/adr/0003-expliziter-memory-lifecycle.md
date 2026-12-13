@@ -1,3 +1,0 @@
-# Expliziter Memory-Lifecycle ohne stilles Lernen
-
-Lernen ist nutzer-ausgelöst: `remember` (Session → Vorschlag → Waiting Conversation), `memorize` (Waiting → Notes) und `review` (Notes verdichten/archivieren) sind getrennte Operationen, und jeder Schritt folgt dem Vertrag *Worker schlägt vor → Mensch genehmigt → System schreibt*. Automatisches Lernen am Session-Ende wurde verworfen, weil es genau das Problem erzeugt, das exxperts löst: veraltetes oder falsches Wissen ohne Kontrolle. Der Preis ist Disziplin — der Nutzer muss Remember bewusst auslösen; ein Lern-Hinweis (nice-to-have) mildert das.

@@ -1,114 +1,145 @@
-# OpenCode Experten
+# OpenCode Experts
 
-Ein OpenCode-V2-Plugin, das das exxperts-Konzept ("Rooms" als persistente AI-Kollegen mit genehmigungsgesteuertem Memory) überträgt. Räume heißen hier **Experten**.
+An OpenCode V2 plugin that transfers the exxperts concept ("Rooms" as persistent AI colleagues
+with approval-gated memory). Here, rooms are called **experts**.
 
 ## Language
 
-**Experte**:
-Persistente Wissenseinheit mit eigener Identität und durablem, menschen-genehmigtem Memory, die in Sessions per Referenz konsultiert wird.
-_Avoid_: Raum, Room, Agent, Chat
+**Expert**:
+A persistent unit of knowledge with its own identity and durable, human-approved memory,
+consulted by reference within sessions.
+_Avoid_: room, agent, chat
 
 **Session**:
-Ein OpenCode-Gespräch, in dem ein oder mehrere Experten referenziert werden. Die Session behält ihre eigene Identität und ihr Modell.
-_Avoid_: Konversation, Thread, Room
+An OpenCode conversation in which one or more experts are referenced. The session keeps its own
+identity and its model.
+_Avoid_: conversation, thread, room
 
 **Consult**:
-Read-only-Abfrage eines Experten aus einer Session heraus. Der Experte antwortet selbst; seine Antwort fließt als Tool-Result in den Kontext der Session.
-_Avoid_: Delegation, Chat, Übergabe
+A read-only query of an expert from within a session. The expert answers itself; its answer flows
+into the session context as a tool result.
+_Avoid_: delegation, chat, handoff
 
 **Memory**:
-Durable, vom Menschen genehmigte Wissensdatei eines Experten. Wird nur über die Lifecycle-Workflows verändert, nie still.
-_Avoid_: Kontext, Cache, History
+A durable, human-approved knowledge file of an expert. It is only changed via the lifecycle
+workflows, never silently.
+_Avoid_: context, cache, history
 
-**Waiting Conversation**:
-Eine gespeicherte, aber noch nicht verdichtete Session-Zusammenfassung im Memory. Puffer zwischen `remember` und `memorize`.
+**Waiting conversation**:
+A stored but not yet condensed session summary in memory. A buffer between `remember` and
+`memorize`.
 
 ## Storage
 
-Ein globales Verzeichnis pro Experte unter `~/.local/share/opencode/experts/` (XDG-Datenverzeichnis, weil Memory wächst). Definition und Memory liegen zusammen:
+A global directory per expert under `~/.local/share/opencode/experts/` (XDG data directory,
+because memory grows). Definition and memory live together:
 
 ```
 ~/.local/share/opencode/experts/<name>/
-├── EXPERT.md      # Identität
+├── EXPERT.md      # Identity
 ├── memory.md      # Chronos · Notes · Open items · Waiting conversations
-├── archive.md     # was Memory verlassen hat, mit Grund
-└── events.md      # Schreib-Historie mit SHA-256-Fingerprints
+├── archive.md     # what memory has left, with a reason
+└── events.md      # write history with SHA-256 fingerprints
 ```
 
-`EXPERT.md` (YAML-Frontmatter + Body):
+`EXPERT.md` (YAML frontmatter + body):
 
 ```yaml
 ---
 title: Billing
 name: billing
 description: Kennt Rechnungsstellung, Zahlungsströme und Mahnwesen.
-model: anthropic/claude-sonnet-5-5   # optional; sonst Session-Modell
+model: anthropic/claude-sonnet-5-5   # optional; else session model
 created: 2026-12-11
 ---
-Stehende Instructions des Experten (Freitext).
+Standing instructions of the expert (free text).
 ```
 
-`memory.md` (vier feste Sektionen):
+`memory.md` (four fixed sections):
 
-- **Chronos** — kompakte zeitliche Wirbelsäule der Experten-Historie.
-- **Notes** — dauerhaftes Wissen, nach Topic gruppiert. Jede Note trägt id, Speicherdatum, Pin, Herkunfts-Session.
-- **Open items** — offene Schleifen, die weitergetragen werden.
-- **Waiting conversations** — gespeicherte, noch nicht verdichtete Zusammenfassungen (neueste zuletzt).
+- **Chronos** — a compact temporal spine of the expert's history.
+- **Notes** — durable knowledge, grouped by topic. Each note carries id, storage date, pin,
+  origin session.
+- **Open items** — open loops that are carried forward.
+- **Waiting conversations** — stored, not yet condensed summaries (newest last).
 
 ## Memory lifecycle
 
-Explizit, nutzer-ausgelöst, nie still. Jeder Schritt: **Worker schlägt vor → Mensch genehmigt → System schreibt**.
+Explicit, user-triggered, never silent. Every step: **worker proposes → human approves → system
+writes**.
 
-- **remember** — Session → Vorschlag einer Zusammenfassung → Genehmigung → Waiting Conversation. Warnt, wenn der Puffer sich dem Limit (20) nähert.
-- **memorize** — Waiting Conversations chronologisch → Notes (add/update/supersede, offene Punkte schließen, oder ziehen lassen) → Genehmigung.
-- **review** — Notes verdichten/aufräumen, Erledigtes ins Archiv → Genehmigung.
+- **remember** — session → proposal of a summary → approval → waiting conversation. Warns when
+  the buffer approaches the limit (20).
+- **memorize** — waiting conversations chronologically → notes (add/update/supersede, close open
+  points, or let them go) → approval.
+- **review** — condense/tidy notes, move what is done into the archive → approval.
 
-**Memory-Budget** (volles exxperts-Modell): Default 20.000 Tokens, einstellbar 10.000–80.000, gemessen an Notes + Open items. Bei Überschreitung wandern die am wenigsten wertvollen Notes ins Archiv, mit Begründung; Pins und Open items wandern nie. Rang folgt vier Faktoren: Notiz-Art (Working-Style > Fakt > Event), Recall-Häufigkeit, Aktualität, Größe. Nichts wird gelöscht — das Archiv ist der einzige Ausgang, jede Zeile trägt ihren Grund.
+**Memory budget** (full exxperts model): default 20,000 tokens, configurable 10,000–80,000,
+measured against notes + open items. When exceeded, the least valuable notes migrate into the
+archive, with a reason; pins and open items never migrate. Ranking follows four factors: note
+type (working style > fact > event), recall frequency, recency, size. Nothing is deleted — the
+archive is the only exit, and every line carries its reason.
 
-**Recall:** Der Experte kann sein Memory, sein Archiv und seine gespeicherten Sessions read-only durchsuchen, wenn eine Frage nicht aus den Notes beantwortbar ist. Lesen schreibt nichts zurück.
+**Recall:** the expert can search its memory, its archive and its stored sessions read-only when
+a question cannot be answered from the notes. Reading writes nothing back.
 
 ## Consult
 
-- **Trigger:** `@name` in der Eingabe (Prompt-Hook) + `consult_expert`-Tool, das der Agent auch selbst aufrufen darf, wenn ein Experte passt (Auto-Invoke).
-- **Ausführung:** isolierter `generate`-Call mit Instructions + Memory + Frage des Experten. Read-only by construction. Die Session führt danach weiter; die Antwort kommt als Tool-Result zurück.
-- **Modell:** Session-Modell, außer `EXPERT.md` setzt `model`.
-- Mehrere Experten pro Session erlaubt. Memory-Load ist lazy (nur bei Referenz).
+- **Trigger:** `@name` in the input (prompt hook) + the `consult_expert` tool, which the agent
+  may also call on its own when an expert fits (auto-invoke).
+- **Execution:** isolated `generate` call with instructions + memory + the expert's question.
+  Read-only by construction. The session then carries on; the answer comes back as a tool
+  result.
+- **Model:** session model, unless `EXPERT.md` sets `model`.
+- Multiple experts per session allowed. Memory load is lazy (only on reference).
 
 ## Management
 
-Phase 1 — Server-Teil (läuft in TUI **und** Desktop):
+Phase 1 — server part (runs in TUI **and** Desktop):
 
 ```
-/expert new <name> [Titel]   # Scaffolding: Titel, Beschreibung, Instructions
-/expert list            # alle Experten + Memory-Füllstand
-/expert show <name>     # EXPERT.md + Memory-Überblick
-/expert edit <name>     # öffnet EXPERT.md
-/expert remove <name>   # Bestätigung; Memory → Archiv, nicht löschen
+/expert new <name> [title]   # Scaffolding: title, description, instructions
+/expert list            # all experts + memory usage
+/expert show <name>     # EXPERT.md + memory overview
+/expert edit <name>     # opens EXPERT.md
+/expert remove <name>   # confirmation; memory → archive, not delete
 /expert remember [@name]
 /expert memorize <name>
 /expert review <name>
 ```
 
-`EXPERT.md` bleibt plain Markdown und per Hand editierbar.
+`EXPERT.md` stays plain Markdown and hand-editable.
 
-Phase 2 — GUI-Part (nur OpenCode Desktop, `@opencode/plugin/gui`), über denselben RPC-Vertrag:
+Phase 2 — GUI part (OpenCode Desktop only, `@opencode/plugin/gui`), over the same RPC contract:
 
-- **Settings-Page** `Settings → Experten`: Liste, Anlegen, Bearbeiten, Löschen (CRUD).
-- **Side-Panel**: Browse/Consult während einer Session.
+- **Settings page** `Settings → Experts`: list, create, edit, delete (CRUD).
+- **Side panel**: browse/consult during a session.
 
-GUI-API ist experimental und kann sich zwischen Releases ändern — bewusst akzeptiert.
+The GUI API is experimental and may change between releases — consciously accepted.
 
 ## Nice-to-have
 
-Die Session darf signalisieren, dass es Zeit zum Lernen wäre (analog exxperts' Context-Meter / „time to sort"). Niedrige Priorität, kein automatisches Speichern.
+The session may signal that it is time to learn (analogous to exxperts' context meter / "time to
+sort"). Low priority, no automatic saving.
 
 ## Decisions
 
-- **Consult statt Agent-Switch** (2026-12-11): Experten werden on-demand konsultiert, nicht als aktiver Agent übernommen. Grund: mehrere Experten pro Session, lazy Memory-Load, kein Modellwechsel. Optionaler Subagent-"Deep Dive" bleibt später möglich.
-- **Ein globales Verzeichnis pro Experte** (2026-12-11): Definition und Memory zusammen unter einem globalen Root, kein Projekt-Scope. Grund: einfachstes Modell; Experten sind persönlich. Preis: nicht per Git teilbar — bewusst akzeptiert.
-- **Expliziter Memory-Lifecycle** (2026-12-11): Lernen ist nutzer-ausgelöst, nie still. remember/memorize/review bleiben getrennt.
-- **Consult = eigener Model-Call** (2026-12-11): Der Experte antwortet selbst (isolierter `generate`), read-only. Memory-Injektion bleibt späterer Kostentuner.
-- **Volles Memory-Modell** (2026-12-11): Chronos · Notes · Open items · Waiting, plus Budget, Ranking-Verdrängung, Archiv-Begründungen, Recall-Zähler. Maximale Treue zu exxperts; höherer Aufwand akzeptiert.
-- **Modellwahl** (2026-12-11): Worker und Consult nutzen das Session-Modell; `EXPERT.md` kann ein eigenes `model` überschreiben.
-- **Verwaltung: Commands + CRUD-GUI** (2026-12-11): Commands primär; GUI additiv in Phase 2. Desktop-only, experimental.
-- **GUI-Flächen: Settings + Panel** (2026-12-11): Settings-Page für CRUD, Side-Panel für Browse/Consult.
+- **Consult instead of agent switch** (2026-12-11): experts are consulted on demand, not
+  adopted as an active agent. Reason: multiple experts per session, lazy memory load, no model
+  switch. An optional subagent "deep dive" remains possible later.
+- **One global directory per expert** (2026-12-11): definition and memory together under one
+  global root, no project scope. Reason: simplest model; experts are personal. Price: not
+  shareable per Git — consciously accepted.
+- **Explicit memory lifecycle** (2026-12-11): learning is user-triggered, never silent.
+  remember/memorize/review stay separate.
+- **Consult = own model call** (2026-12-11): the expert answers itself (isolated `generate`),
+  read-only. Memory injection stays a later cost tuner.
+- **Full memory model** (2026-12-11): chronos · notes · open items · waiting, plus budget,
+  ranking-based eviction, archive reasons, recall counters. Maximum fidelity to exxperts; higher
+  effort accepted.
+- **Model choice** (2026-12-11): worker and consult use the session model; `EXPERT.md` can
+  override with its own `model`.
+- **Management: commands + CRUD GUI** (2026-12-11): commands first; GUI additive in phase 2.
+  Desktop-only, experimental.
+- **GUI surfaces: settings + panel** (2026-12-11): settings page for CRUD, side panel for
+  browse/consult.

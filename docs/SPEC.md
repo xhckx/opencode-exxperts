@@ -1,24 +1,24 @@
-# OpenCode Experten — Implementierungsplan (Phase 1)
+# OpenCode Experts — Implementation Plan (Phase 1)
 
-Status: Entwurf · Stand 2026-12-11
-Ziel-Runtime: **OpenCode Desktop 2.2.5** (gebündelte CLI `v2.2.5`), SDK `@opencode/plugin@2.2.5`
-Grundlage: [CONTEXT.md](../CONTEXT.md), [ADR 0001–0005](./adr/), [VERIFY.md](./VERIFY.md)
+Status: Draft · 2026-12-11
+Target runtime: **OpenCode Desktop 2.2.5** (bundled CLI `v2.2.5`), SDK `@opencode/plugin@2.2.5`
+Foundations: [CONTEXT.md](../CONTEXT.md), [ADR 0001–0005](./adr/), [VERIFY.md](./VERIFY.md)
 
-Ziel: Ein OpenCode-V2-Plugin, das Experten als persistente, konsultierbare Wissenseinheiten mit genehmigungsgesteuertem Memory bereitstellt.
+Goal: An OpenCode V2 plugin that provides experts as persistent, consultable units of knowledge with approval-gated memory.
 
 ---
 
-## 1. Architektur-Überblick
+## 1. Architecture overview
 
-Ein Plugin-Paket mit drei Parts:
+A plugin package with three parts:
 
-| Part | Export | Läuft in | Aufgabe |
+| Part | Export | Runs in | Task |
 |---|---|---|---|
-| Server | `.` / `./server` | OpenCode-Server | Storage, Domäne, Tools, Commands, Prompt-Hook |
-| RPC | `./rpc` | geteilt | typisierter Vertrag für GUI/Clients |
-| GUI | `./gui-experimental` | Desktop (Phase 2) | Settings-Page (CRUD), Side-Panel (Browse/Consult) |
+| Server | `.` / `./server` | OpenCode server | storage, domain, tools, commands, prompt hook |
+| RPC | `./rpc` | shared | typed contract for GUI/clients |
+| GUI | `./gui-experimental` | Desktop (Phase 2) | settings page (CRUD), side panel (browse/consult) |
 
-Der Server-Part ist die einzige Quelle der Wahrheit. GUI und Commands rufen dieselbe Domänenlogik (direkt bzw. über RPC). Kein Zustand außerhalb von `<root>/experts/<name>/`.
+The server part is the single source of truth. GUI and commands call the same domain logic (directly or via RPC). No state outside `<root>/experts/<name>/`.
 
 ```
 Session ──@name/tool──► consult_expert ──► generate(text) ──► Antwort
@@ -28,7 +28,7 @@ Desktop ──RPC──────────► experts.* ──► dieselbe 
 
 ---
 
-## 2. Paket-Layout
+## 2. Package layout
 
 ```
 plugins/experts/
@@ -70,11 +70,11 @@ plugins/experts/
     └── gui.tsx             # Phase 2
 ```
 
-Laden: Verzeichnis unter `.opencode/plugins/experts/` (Projekt, lädt automatisch) oder global in `~/.config/opencode/opencode.json` unter `plugins` als absoluter Pfad. `package.json` mit `name` + `exports` nötig, damit alle Parts gefunden werden; ohne Exports gelten die Dateinamen `server.ts` (sonst `index.ts`), `rpc.ts`, `gui-experimental.cjs`.
+Loading: a directory under `.opencode/plugins/experts/` (project, loaded automatically) or globally in `~/.config/opencode/opencode.json` under `plugins` as an absolute path. A `package.json` with `name` + `exports` is required so all parts are found; without exports, the file names `server.ts` (otherwise `index.ts`), `rpc.ts`, `gui-experimental.cjs` apply.
 
 ---
 
-## 3. Konfiguration
+## 3. Configuration
 
 ```jsonc
 {
@@ -94,11 +94,11 @@ Laden: Verzeichnis unter `.opencode/plugins/experts/` (Projekt, lädt automatisc
 }
 ```
 
-Defaults im Code; `ctx.options` überschreibt. `memoryBudgetTokens` auf 10000–80000 klemmen.
+Defaults in code; `ctx.options` overrides. `memoryBudgetTokens` clamped to 10000–80000.
 
 ---
 
-## 4. Datenmodell
+## 4. Data model
 
 ### 4.1 `EXPERT.md`
 
@@ -115,7 +115,7 @@ updated: 2026-12-11
 Stehende Instructions (Freitext, Markdown).
 ```
 
-Frontmatter wird mit einem minimalen YAML-Parser gelesen (nur Skalare + `null`); Body = Instructions. Kein YAML-schreibendes Round-Trip nötig: Frontmatter wird aus einem typisierten Objekt neu serialisiert, Body byte-genau erhalten.
+The frontmatter is read with a minimal YAML parser (only scalars + `null`); body = instructions. No YAML-writing round-trip needed: the frontmatter is re-serialized from a typed object, the body is preserved byte-exactly.
 
 ### 4.2 `memory.md`
 
@@ -147,13 +147,13 @@ Frontmatter wird mit einem minimalen YAML-Parser gelesen (nur Skalare + `null`);
 Kurze, verdichtete Zusammenfassung der Session.
 ```
 
-Regeln:
-- Vier Sektionen, feste Reihenfolge, immer vorhanden (auch leer).
-- Notes nach `### <Topic>` gruppiert.
-- Metadaten in HTML-Kommentaren; der Experte "liest" sie nicht mit, die Engine schon.
-- `kind` ∈ `practice | fact | event | closed`. `uses` wird bei Recall hochgezählt.
-- `pinned` Notes und Open items sind vor Verdrängung geschützt.
-- Parser: zeilenbasiert, tolerant; unbekannte Zeilen bleiben erhalten (Round-Trip ohne Verlust).
+Rules:
+- Four sections, fixed order, always present (even when empty).
+- Notes grouped under `### <Topic>`.
+- Metadata in HTML comments; the expert does not "read" it, the engine does.
+- `kind` ∈ `practice | fact | event | closed`. `uses` is incremented on recall.
+- `pinned` notes and open items are protected from eviction.
+- Parser: line-based, tolerant; unknown lines are preserved (lossless round-trip).
 
 ### 4.3 `archive.md`
 
@@ -164,7 +164,7 @@ Regeln:
 - Rechnungen werden monatlich am 1. erzeugt.
 ```
 
-Append-only. Nichts wird gelöscht.
+Append-only. Nothing is deleted.
 
 ### 4.4 `events.md`
 
@@ -172,50 +172,50 @@ Append-only. Nichts wird gelöscht.
 <!-- ev: id=ev-0001 at=2026-12-12T10:00:00Z action=memorize actor=user memory_before=sha256:… memory_after=sha256:… archive_after=sha256:… summary="2 Notes hinzugefügt, 1 archiviert" -->
 ```
 
-Append-only; Basis für History/Undo (Undo = M4).
+Append-only; basis for history/undo (undo = M4).
 
-### 4.5 Pending Proposals
+### 4.5 Pending proposals
 
-`<root>/experts/<name>/.pending/<proposalId>.json` + `.md` (Anzeige). JSON enthält: `id`, `name`, `action` (`remember|memorize|review`), `created`, `baseFingerprint` (SHA-256 von memory.md beim Erzeugen), `payload` (Waiting-Conversation-Text bzw. Ziel-Memory + Archiv-Zugänge). Apply prüft `baseFingerprint` gegen aktuellen Stand (Staleness-Schutz).
-
----
-
-## 5. Storage-Schicht
-
-- **Root:** `options.root`, `~` expandieren, `mkdir -p`, Modus 0700.
-- **Name:** `^[a-z0-9][a-z0-9-]{1,40}$`; kollisionsfrei; Verzeichnisname = Name.
-- **Atomar:** jede Mutation schreibt `<file>.tmp` und `rename()`; vorher Lock.
-- **Lock:** `<name>/.lock` mit `O_CREAT|O_EXCL`, Timeout 5 s, Stale-Erkennung über mtime.
-- **Fingerprint:** `sha256(readFile(file))` vor/nach jeder Mutation, in `events.md`.
-- **Fehler:** fehlendes Verzeichnis → `ExpertNotFound`; ungültiger Name → `invalid-name`; Lock-Timeout → `Busy`.
+`<root>/experts/<name>/.pending/<proposalId>.json` + `.md` (display). The JSON contains: `id`, `name`, `action` (`remember|memorize|review`), `created`, `baseFingerprint` (SHA-256 of memory.md at creation time), `payload` (waiting-conversation text or target memory + archive access). Apply checks `baseFingerprint` against the current state (staleness protection).
 
 ---
 
-## 6. Domäne
+## 5. Storage layer
+
+- **Root:** `options.root`, expand `~`, `mkdir -p`, mode 0700.
+- **Name:** `^[a-z0-9][a-z0-9-]{1,40}$`; collision-free; directory name = name.
+- **Atomic:** every mutation writes `<file>.tmp` and `rename()`; lock beforehand.
+- **Lock:** `<name>/.lock` with `O_CREAT|O_EXCL`, timeout 5 s, stale detection via mtime.
+- **Fingerprint:** `sha256(readFile(file))` before/after every mutation, in `events.md`.
+- **Errors:** missing directory → `ExpertNotFound`; invalid name → `invalid-name`; lock timeout → `Busy`.
+
+---
+
+## 6. Domain
 
 ### 6.1 Registry
 
 `list()`, `get(name)`, `create({title, name?, description, instructions, model?})`, `update(name, patch)`, `remove(name)`.
 
-- `create` validiert den Namen (aus dem Titel ableiten, wenn nicht gegeben), legt Verzeichnis + `EXPERT.md` + leeres `memory.md`/`archive.md`/`events.md` an.
-- `remove` archiviert das komplette Memory in `archive.md` und legt das Verzeichnis nach `<root>/.trash/<name>-<timestamp>/` (nicht `rm`).
-- `list` liefert `{name, title, description, model, noteCount, waitingCount, memoryTokens, updated}`.
+- `create` validates the name (derived from the title when not given), creates the directory + `EXPERT.md` + empty `memory.md`/`archive.md`/`events.md`.
+- `remove` archives the complete memory into `archive.md` and moves the directory to `<root>/.trash/<name>-<timestamp>/` (not `rm`).
+- `list` returns `{name, title, description, model, noteCount, waitingCount, memoryTokens, updated}`.
 
-### 6.2 Budget & Ranking
+### 6.2 Budget & ranking
 
-- Tokens ≈ `ceil(chars / 4)` über Notes + Open items (Chronos/Waiting zählen nicht).
+- Tokens ≈ `ceil(chars / 4)` over notes + open items (Chronos/waiting do not count).
 - `worth(note) = Wkind[kind] + Wuse·min(uses,7)/7 + Wrec·recency(saved) − Wsize·tokens(note)`
   Defaults: `Wkind = {practice: 4, fact: 3, event: 2, closed: 1}`, `Wuse = 3`, `Wrec = 2`, `Wsize = 0.5`.
-- Über Budget: Notes aufsteigend nach `worth` ins Archiv, bis Budget passt. Pins/Open items ausgenommen. Grund-String pro Note: `"nicht berührt seit <Datum>, <n>-mal abgerufen"`.
+- Over budget: notes ascending by `worth` into the archive, until the budget fits. Pins/open items exempt. Reason string per note: `"nicht berührt seit <Datum>, <n>-mal abgerufen"`.
 
 ### 6.3 Recall (`recall`)
 
-Wortbasiert, read-only über `memory.md`, `archive.md`, Waiting Conversations.
+Word-based, read-only over `memory.md`, `archive.md`, waiting conversations.
 
-- Normalisierung: lowercase, Diakritika falten, `ü↔ue`, `ä↔ae`, `ö↔oe`, `ß↔ss`; Datumsformen (`12.03.2025`, `2025-03-12`, `March 2025`) und Zahlen (`55.000`, `55,000`, `55k`) vereinheitlichen.
-- Scoring: seltene Terme wiegen mehr (IDF über alle Zeilen), Wortstämme ab 5 Zeichen, Cap 10 Treffer (max. 25).
-- Trefferzeilen tragen Datum + Quelle (`note|archive|conversation`).
-- Treffer auf Notes erhöhen `uses`.
+- Normalization: lowercase, fold diacritics, `ü↔ue`, `ä↔ae`, `ö↔oe`, `ß↔ss`; unify date forms (`12.03.2025`, `2025-03-12`, `March 2025`) and numbers (`55.000`, `55,000`, `55k`).
+- Scoring: rare terms weigh more (IDF over all lines), word stems from 5 characters, cap 10 hits (max. 25).
+- Hit lines carry date + source (`note|archive|conversation`).
+- Hits on notes increase `uses`.
 
 ### 6.4 Consult
 
@@ -229,68 +229,68 @@ consult(name, question, modelOverride?) →
   6. return { text, name, title }
 ```
 
-- Read-only: keine Schreiboperation, kein Event außer `uses`-Inkrement (optional, als `recall`-Event).
-- Modell: `expert.model ?? options.defaultModel ?? session model`.
-- Nichts wird in die Session persistiert außer dem Tool-Result.
+- Read-only: no write operation, no event except the `uses` increment (optional, as a `recall` event).
+- Model: `expert.model ?? options.defaultModel ?? session model`.
+- Nothing is persisted into the session except the tool result.
 
 ### 6.5 Lifecycle
 
-Gemeinsamer Vertrag: **propose → approve → write**. Workers sind `generate.text`-Calls ohne Tools; sie schreiben nie.
+Shared contract: **propose → approve → write**. Workers are `generate.text` calls without tools; they never write.
 
-> **2.2.5:** `ctx.session.form` existiert nicht (kam nach 2.2.5). Genehmigung läuft ausschließlich über
-> `.pending/` + `/expert apply <id>`. Kein Form-Approval in Phase 1.
+> **2.2.5:** `ctx.session.form` does not exist (it arrived after 2.2.5). Approval happens exclusively via
+> `.pending/` + `/expert apply <id>`. No form approval in Phase 1.
 
 **remember(name, sessionID, steering?)**
-1. Session-Transkript via `ctx.session.context({sessionID})` laden; lange Tool-Outputs kürzen (Cap ~2k Zeichen je Nachricht).
-2. Secret-Redaction (wenn `redactSecrets`).
-3. Worker-Prompt → Markdown-Zusammenfassung + Liste expliziter „merke dir"-Aussagen (wörtlich).
-4. Proposal schreiben (`.pending/<id>.json/.md`), `action=remember`, `baseFingerprint`.
-5. Nutzer zeigt Vorschlag (Synthetic-Message + Pfad) und `/expert apply <id>` / `/expert reject <id>`.
-6. Apply: Waiting Conversation anhängen; `memory.md` vorher archivieren (copy-on-write); Event mit Fingerprints.
-7. `waitingCount >= waitingLimit` → remember verweigert mit Hinweis auf `memorize`.
+1. Load the session transcript via `ctx.session.context({sessionID})`; truncate long tool outputs (cap ~2k characters per message).
+2. Secret redaction (when `redactSecrets`).
+3. Worker prompt → Markdown summary + list of explicit "remember" statements (verbatim).
+4. Write proposal (`.pending/<id>.json/.md`), `action=remember`, `baseFingerprint`.
+5. User sees the proposal (synthetic message + path) and `/expert apply <id>` / `/expert reject <id>`.
+6. Apply: append waiting conversation; archive `memory.md` beforehand (copy-on-write); event with fingerprints.
+7. `waitingCount >= waitingLimit` → remember refused with a pointer to `memorize`.
 
 **memorize(name)**
-1. Waiting Conversations chronologisch lesen.
-2. Je Conversation ein Worker-Call → Ops: `add`, `update(id)`, `supersede(id)`, `close(id)`, `drop(reason)`.
-3. Ops auf Arbeitskopie anwenden; IDs/Daten/Provenienz setzen; „merke dir"-Aussagen werden `pinned`.
-4. Budget/Ranking anwenden → Archiv-Kandidaten mit Grund.
-5. Proposal mit Diff (hinzugefügt/geändert/archiviert).
-6. Apply: `memory.md` + `archive.md` schreiben, vorherige `memory.md` archivieren, Event.
+1. Read waiting conversations chronologically.
+2. One worker call per conversation → ops: `add`, `update(id)`, `supersede(id)`, `close(id)`, `drop(reason)`.
+3. Apply ops to the working copy; set IDs/data/provenance; "remember" statements become `pinned`.
+4. Apply budget/ranking → archive candidates with reason.
+5. Proposal with diff (added/changed/archived).
+6. Apply: write `memory.md` + `archive.md`, archive the previous `memory.md`, event.
 
 **review(name, depth: "wording" | "wording+archive")**
-1. Nur Notes + Open items lesen (Chronos/Waiting unangetastet).
-2. Pro Topic Worker-Call → Ops-Liste (nur per ID adressierte Notes).
-3. Invarianten: Pins nur umformulieren; Update/Merge darf Text nicht vergrößern; nichts löschen (nur archivieren mit Grund).
-4. Proposal → Apply wie memorize.
+1. Read only notes + open items (Chronos/waiting untouched).
+2. Worker call per topic → ops list (only notes addressed by ID).
+3. Invariants: pins only reworded; update/merge must not grow the text; nothing deleted (only archived with reason).
+4. Proposal → apply like memorize.
 
-**Apply/Reject**
-- `/expert apply <id>`: Fingerprint prüfen, dann atomar schreiben; Proposal entfernen.
-- `/expert reject <id>`: Proposal entfernen, nichts schreiben.
-- `/expert proposals [name]`: offene Proposals listen.
+**Apply/reject**
+- `/expert apply <id>`: check the fingerprint, then write atomically; remove the proposal.
+- `/expert reject <id>`: remove the proposal, write nothing.
+- `/expert proposals [name]`: list open proposals.
 
 ---
 
-## 7. OpenCode-Integration
+## 7. OpenCode integration
 
-### 7.1 Tools (`ctx.tool.transform`, Namespace `expert`)
+### 7.1 Tools (`ctx.tool.transform`, namespace `expert`)
 
-| Tool | Input | Output | Zweck |
+| Tool | Input | Output | Purpose |
 |---|---|---|---|
-| `expert_list` | `{}` | `{experts:[{name,title,description,model}]}` | Katalog für den Agenten |
-| `expert_consult` | `{name, question}` | `{text}` | Experte antwortet (read-only) |
-| `expert_recall` | `{name, query, scopes?}` | `{rows:[{date,source,text}]}` | Memory/Archiv durchsuchen |
+| `expert_list` | `{}` | `{experts:[{name,title,description,model}]}` | Catalog for the agent |
+| `expert_consult` | `{name, question}` | `{text}` | Expert answers (read-only) |
+| `expert_recall` | `{name, query, scopes?}` | `{rows:[{date,source,text}]}` | Search memory/archive |
 
-`expert_consult`-Beschreibung: „Konsultiere einen persistenten Experten … Nutze `expert_list` für verfügbare Namen." Kein Management über Tools (bewusst, ADR 0005/A).
+`expert_consult` description: "Consult a persistent expert … Use `expert_list` for available names." No management via tools (deliberate, ADR 0005/A).
 
-Promise-API: `execute` ist `async` und liefert `Promise<Tool.Result>`; `context.signal` weiterreichen. Input als JSON-Schema (kein `effect`-Import nötig).
+Promise API: `execute` is `async` and returns `Promise<Tool.Result>`; pass `context.signal` through. Input as JSON schema (no `effect` import needed).
 
-**2.2.5-Praxis:** `editor.namespace(…)` hat keinen Effekt auf die Tool-Namen. Der effektive Name
-entsteht aus `tool.options.namespace`: `${namespace}_${name}`. Deshalb `options: { namespace: "expert" }`
-je Tool setzen → `expert_list`, `expert_consult`, `expert_recall` (live geprüft).
+**2.2.5 in practice:** `editor.namespace(…)` has no effect on the tool names. The effective name
+comes from `tool.options.namespace`: `${namespace}_${name}`. Therefore set `options: { namespace: "expert" }`
+per tool → `expert_list`, `expert_consult`, `expert_recall` (verified live).
 
 ### 7.2 Commands (`ctx.command.transform`)
 
-Ein Command `expert` (echter Runtime-Command via `ctx.command.transform`); `execute({sessionID, prompt, delivery})` parst den Subcommand aus `prompt.text`:
+One command `expert` (a real runtime command via `ctx.command.transform`); `execute({sessionID, prompt, delivery})` parses the subcommand from `prompt.text`:
 
 ```
 /expert new <name> [title]     # Scaffolding
@@ -307,32 +307,32 @@ Ein Command `expert` (echter Runtime-Command via `ctx.command.transform`); `exec
 /expert help
 ```
 
-Fehler → kurze Meldung als Synthetic-Message; nie Exception in die Session werfen.
+Errors → short message as a synthetic message; never throw an exception into the session.
 
-### 7.3 Prompt-Hook (`ctx.session.hook("prompt")`)
+### 7.3 Prompt hook (`ctx.session.hook("prompt")`)
 
-- `@name` erkennen, nur wenn `name` in der Registry existiert und nicht wie ein Dateipfad aussieht.
-- Mention durch `expert:<name>` ersetzen (verhindert `@file`-Auflösung) und `event.metadata.experts = [name,…]` setzen.
-- Keine automatische Tool-Ausführung im Hook; der Agent sieht den Verweis und ruft `expert_consult`.
-- Bei unbekanntem Namen: unverändert lassen (normales `@file`).
+- Recognize `@name`, only when `name` exists in the registry and does not look like a file path.
+- Replace the mention with `expert:<name>` (prevents `@file` resolution) and set `event.metadata.experts = [name,…]`.
+- No automatic tool execution in the hook; the agent sees the reference and calls `expert_consult`.
+- On unknown name: leave unchanged (normal `@file`).
 
 ### 7.4 Skill (`ctx.skill.transform`)
 
-Registriert `experts`:
+Registers `experts`:
 
-- Beschreibung: „Konsultiere persistente Experten mit durablem Memory."
-- Body: Workflow (list → consult), Hinweis auf `/expert`-Commands und Proposal-Gate; Katalog **nicht** eingebettet (wird über `expert_list` geholt).
-- `ctx.skill.reload()` nach CRUD.
+- Description: "Consult persistent experts with durable memory."
+- Body: workflow (list → consult), pointer to `/expert` commands and the proposal gate; catalog **not** embedded (fetched via `expert_list`).
+- `ctx.skill.reload()` after CRUD.
 
-### 7.5 Lern-Hinweis (`hint.ts`, nice-to-have)
+### 7.5 Learning hint (`hint.ts`, nice-to-have)
 
-- Pro Session `dirty`-Zähler (Nachrichten seit letztem remember) in `ctx.storage`.
-- Bei Überschreitung: beim nächsten Prompt eine kurze, nicht-persistente Notiz via `session.instructions.entry.put({key:"experts.hint", value:"…"})`; bei „remember"/neuer Session entfernen.
-- Phase 2 zusätzlich als `ComposerPill` in der GUI.
+- Per-session `dirty` counter (messages since the last remember) in `ctx.storage`.
+- When exceeded: on the next prompt, a short, non-persistent note via `session.instructions.entry.put({key:"experts.hint", value:"…"})`; remove on "remember"/new session.
+- Phase 2 additionally as a `ComposerPill` in the GUI.
 
 ---
 
-## 8. RPC-Vertrag (`rpc.ts`, `Rpc.define`)
+## 8. RPC contract (`rpc.ts`, `Rpc.define`)
 
 ```ts
 id: "experts"
@@ -354,181 +354,181 @@ events:
   proposals   { name, proposalId, action }
 ```
 
-Server registriert mit `ctx.rpc.register(Experts, { … })`. GUI nutzt `ctx.client.rpc(Experts)`.
+Server registers with `ctx.rpc.register(Experts, { … })`. GUI uses `ctx.client.rpc(Experts)`.
 
 ---
 
 ## 9. GUI (Phase 2, Desktop)
 
-- **Settings-Page** `experts`: `SettingsLayout/Section/Row`; Liste + Formular (Title, Name, Description, Instructions, Model); Delete mit Bestätigung; Memory-Überblick; Proposals mit Apply/Reject.
-- **Side-Panel** `experts`: Expertenliste, Memory-Suche (Recall), Consult-Eingabe („Frage an Experten"), Ergebnis read-only.
-- Komponenten Solid; Daten über `ctx.client.rpc(Experts)`; Invalidierung über `events.subscribe("changed")`.
-- Build mit `gui()`-Preset, CJS-Bundle; `./gui-experimental`.
-- Ohne GUI bleibt alles über Commands nutzbar.
+- **Settings page** `experts`: `SettingsLayout/Section/Row`; list + form (Title, Name, Description, Instructions, Model); delete with confirmation; memory overview; proposals with apply/reject.
+- **Side panel** `experts`: expert list, memory search (recall), consult input ("Question to expert"), result read-only.
+- Components Solid; data via `ctx.client.rpc(Experts)`; invalidation via `events.subscribe("changed")`.
+- Build with `gui()` preset, CJS bundle; `./gui-experimental`.
+- Without the GUI, everything remains usable via commands.
 
 ---
 
-## 10. Sicherheit & Robustheit
+## 10. Security & robustness
 
-- **Redaction** vor jedem `generate`-Call: Private Keys, `sk-…`, `ghp_…`, AWS-Keys, `*_TOKEN=…`, `.env`-Zeilen; Treffer durch `[REDACTED:<art>]` ersetzen. Anzahl im Event loggen, nie Inhalt.
-- **Read-only Consult:** kein Schreibpfad, keine Tool-Fähigkeit beim Worker.
-- **Staleness:** Apply prüft `baseFingerprint`; bei Abweichung ablehnen mit Hinweis auf neues Proposal.
-- **Atomarität:** temp+rename, Lock pro Name.
-- **Kein Löschen:** remove → `.trash`, Notizen → Archiv.
-- **Limits:** Transkript-Cap, Waiting-Limit, Budget-Klemme, Ausgabegröße je Worker (ca. 2000 Tokens).
-- **Pfade:** Root nur unterhalb des konfigurierten Roots; Name-Validierung gegen Traversal.
+- **Redaction** before every `generate` call: private keys, `sk-…`, `ghp_…`, AWS keys, `*_TOKEN=…`, `.env` lines; replace hits with `[REDACTED:<kind>]`. Log the count in the event, never the content.
+- **Read-only consult:** no write path, no tool capability for the worker.
+- **Staleness:** apply checks `baseFingerprint`; on mismatch, refuse with a pointer to a new proposal.
+- **Atomicity:** temp+rename, lock per name.
+- **No deletion:** remove → `.trash`, notes → archive.
+- **Limits:** transcript cap, waiting limit, budget clamp, output size per worker (~2000 tokens).
+- **Paths:** root only below the configured root; name validation against traversal.
 
 ---
 
-## 11. Testplan
+## 11. Test plan
 
 **Unit**
-- `memory.ts` Round-Trip: parse → serialize → parse, byte-stabil; unbekannte Zeilen bleiben.
-- `paths.ts`: Name-Validierung, Traversal-Abwehr.
-- `budget.ts`: Ranking-Reihenfolge (pin/open nie), Budget-Klemme, Grund-Strings.
-- `recall.ts`: Folding (`ü/ue`, Datum, Zahl), IDF-Gewichtung, Cap.
-- `redaction.ts`: Arten, keine False-Positives auf normalem Text.
+- `memory.ts` round-trip: parse → serialize → parse, byte-stable; unknown lines stay.
+- `paths.ts`: name validation, traversal defense.
+- `budget.ts`: ranking order (pin/open never), budget clamp, reason strings.
+- `recall.ts`: folding (`ü/ue`, date, number), IDF weighting, cap.
+- `redaction.ts`: kinds, no false positives on normal text.
 
-**Integration** (Fake-Generate injizieren)
-- `remember` → Proposal → `apply` → Waiting Conversation + Event.
-- `memorize` → Notes + Budget-Archiv → `apply`.
-- `review` → Pins nur umformuliert, kein Textwachstum, nichts gelöscht.
-- Staleness: Memory zwischen Proposal und Apply ändern → Apply verweigert.
-- Waiting-Limit: 20 → remember verweigert.
+**Integration** (inject fake generate)
+- `remember` → proposal → `apply` → waiting conversation + event.
+- `memorize` → notes + budget archive → `apply`.
+- `review` → pins only reworded, no text growth, nothing deleted.
+- Staleness: change memory between proposal and apply → apply refused.
+- Waiting limit: 20 → remember refused.
 
-**Plugin-Smoke** (OpenCode)
-- `/expert new billing` → Dateien vorhanden.
-- `@billing Frage` → `expert_consult` aufgerufen, Antwort im Tool-Result, Memory unverändert.
-- `/expert list` zeigt Füllstand.
-- Skill `experts` geladen; `expert_list` liefert Katalog.
+**Plugin smoke** (OpenCode)
+- `/expert new billing` → files present.
+- `@billing Frage` → `expert_consult` called, answer in the tool result, memory unchanged.
+- `/expert list` shows usage.
+- Skill `experts` loaded; `expert_list` returns the catalog.
 
 **GUI** (Phase 2)
-- Component-Tests für Liste/Formular; manueller Desktop-Durchlauf CRUD + Apply.
+- Component tests for list/form; manual desktop walkthrough CRUD + apply.
 
 ---
 
-## 12. Meilensteine
+## 12. Milestones
 
-| M | Inhalt | Ergebnis |
+| M | Content | Outcome |
 |---|---|---|
-| **M1** | Storage, Registry, Commands `new/list/show/edit/remove`, leeres Memory | Experten anlegbar/verwaltbar |
-| **M2** | Tools + Prompt-Hook + Skill + Consult + Recall | `@name` funktioniert, read-only |
-| **M3** | Proposals + remember/memorize/review + Budget/Ranking/Archiv | Lernen mit Gate |
-| **M4** | Hint, History/Undo, Redaction-Härtung, Docs | Reife |
-| **M5** | RPC + Settings-Page + Side-Panel | GUI (Desktop) |
+| **M1** | Storage, registry, commands `new/list/show/edit/remove`, empty memory | Experts can be created/managed |
+| **M2** | Tools + prompt hook + skill + consult + recall | `@name` works, read-only |
+| **M3** | Proposals + remember/memorize/review + budget/ranking/archive | Learning with gate |
+| **M4** | Hint, history/undo, redaction hardening, docs | Maturity |
+| **M5** | RPC + settings page + side panel | GUI (Desktop) |
 
-Cut-line: M1–M3 = nutzbares Produkt; M4/M5 additiv.
+Cut-line: M1–M3 = usable product; M4/M5 additive.
 
 ---
 
-## 14. Umsetzungsstand
+## 14. Implementation status
 
-**M1 — erledigt (2026-12-11).** Code unter `plugins/experts/`:
+**M1 — done (2026-12-11).** Code under `plugins/experts/`:
 
-- `src/storage/`: `paths.ts` (Name/Root), `atomic.ts` (temp+rename, mkdir-Lock), `expert.ts` (Frontmatter),
-  `memory.ts` (Sektionen, Zähler, Token-Schätzung).
+- `src/storage/`: `paths.ts` (name/root), `atomic.ts` (temp+rename, mkdir lock), `expert.ts` (frontmatter),
+  `memory.ts` (sections, counters, token estimation).
 - `src/domain/registry.ts`: `list/get/create/update/remove` (remove → `<root>/.trash/`).
 - `src/integration/commands.ts`: `/expert list|show|new|edit|remove|help`.
-- `npm run typecheck` und `npm run smoke` grün; End-to-End über `session.command` gegen 2.2.5 geprüft.
+- `npm run typecheck` and `npm run smoke` green; end-to-end verified via `session.command` against 2.2.5.
 
-**Abweichung bei der Command-Ausgabe:** Ergebnis geht als `session.synthetic` mit
-Markierungs-Direktive in die Session (`resume: true`). Das kostet eine billige Modellrunde, ist
-aber sichtbar und deterministisch; `resume: false` würde nur in der Inbox liegen. Ein GUI-Panel
-(M5, RPC) zeigt Ergebnisse später ohne Modellrunde.
+**Deviation in command output:** the result goes into the session as `session.synthetic` with a
+marker directive (`resume: true`). That costs a cheap model round, but it is visible and
+deterministic; `resume: false` would only sit in the inbox. A GUI panel (M5, RPC) will show
+results later without a model round.
 
-**M2 — erledigt (2026-12-11).** Code unter `plugins/experts/src/`:
+**M2 — done (2026-12-11).** Code under `plugins/experts/src/`:
 
-- `domain/recall.ts`: wortbasierte, read-only Suche (Folding `ü↔ue`, Datum/Zahl-Normalisierung,
-  Wortstämme ab 5 Zeichen, IDF-Gewichtung, Cap 10/25, Quellen `note|conversation|chronos|archive`).
-- `domain/consult.ts`: `consultExpert` mit Modell-Reihenfolge `EXPERT.md` → `defaultModel` →
-  Session-Modell → Host-Default; read-only, `signal`-Checks, `formatModelRef`/`parseModelRef`.
-- `prompts/consult.ts`: Memory-Auszug (budgetiert, Reihenfolge Notes → Open → Chronos → Waiting)
-  + Recall-Fundstellen + Regeln (Sprache der Frage, nichts erfinden, read-only).
-- `integration/tools.ts`: Namespace `expert` via `options.namespace`, `expert_list`/`expert_consult`/
-  `expert_recall` mit JSON-Schema-Inputs; Session-Modell aus `session.get`.
-- `integration/prompt-hook.ts`: `@name` → `expert:<name>` + `event.metadata.experts`; unbekannte
-  Namen unverändert.
-- `integration/skill.ts`: Skill `experts` (Katalog nicht eingebettet), `ctx.skill.reload()` nach CRUD.
-- `index.ts` registriert Skill, Commands, Tools, Prompt-Hook.
+- `domain/recall.ts`: word-based, read-only search (folding `ü↔ue`, date/number normalization,
+  word stems from 5 characters, IDF weighting, cap 10/25, sources `note|conversation|chronos|archive`).
+- `domain/consult.ts`: `consultExpert` with model order `EXPERT.md` → `defaultModel` →
+  session model → host default; read-only, `signal` checks, `formatModelRef`/`parseModelRef`.
+- `prompts/consult.ts`: memory excerpt (budgeted, order Notes → Open → Chronos → Waiting)
+  + recall hits + rules (language of the question, invent nothing, read-only).
+- `integration/tools.ts`: namespace `expert` via `options.namespace`, `expert_list`/`expert_consult`/
+  `expert_recall` with JSON-schema inputs; session model from `session.get`.
+- `integration/prompt-hook.ts`: `@name` → `expert:<name>` + `event.metadata.experts`; unknown
+  names unchanged.
+- `integration/skill.ts`: skill `experts` (catalog not embedded), `ctx.skill.reload()` after CRUD.
+- `index.ts` registers skill, commands, tools, prompt hook.
 
-`npm run typecheck` und `npm run smoke` grün; Tools live in Desktop 2.2.5 geprüft
-(`tools.expert.list/consult/recall`; `expert_list` als effektiver Name).
+`npm run typecheck` and `npm run smoke` green; tools verified live in Desktop 2.2.5
+(`tools.expert.list/consult/recall`; `expert_list` as the effective name).
 
-**Nächster Schritt:** M3 — Proposals (`.pending/`) + `remember`/`memorize`/`review` + Budget/Ranking
-+ Archiv-Begründungen, Freigabe über `/expert apply|reject|proposals`.
+**Next step:** M3 — proposals (`.pending/`) + `remember`/`memorize`/`review` + budget/ranking
++ archive reasons, approval via `/expert apply|reject|proposals`.
 
-**M3 — erledigt (2026-12-12).** Code unter `plugins/experts/src/`:
+**M3 — done (2026-12-12).** Code under `plugins/experts/src/`:
 
-- `redaction.ts`: Private Keys, AWS/GitHub/OpenAI/Slack-Tokens, JWT, Bearer, `NAME=secret`-Zeilen
-  → `[REDACTED:<art>]`; `redactSecrets(text, enabled)`.
-- `storage/events.ts`: `appendEvent` mit SHA-256-Kette (`sha=` pro Zeile), `fingerprint()`.
+- `redaction.ts`: private keys, AWS/GitHub/OpenAI/Slack tokens, JWT, bearer, `NAME=secret` lines
+  → `[REDACTED:<kind>]`; `redactSecrets(text, enabled)`.
+- `storage/events.ts`: `appendEvent` with SHA-256 chain (`sha=` per line), `fingerprint()`.
 - `storage/proposals.ts`: `.pending/<id>.json` (`ProposalRecord`: action, summary, baseFingerprint,
-  kompletter memory-Text, archiveAppend, depth); `write/read/find/list/delete`.
+  full memory text, archiveAppend, depth); `write/read/find/list/delete`.
 - `storage/archive.ts`: `archiveBlock(reason, content)` (`## <date> — <reason>`), `appendArchive`.
 - `storage/memory.ts`+: `parseNotes/renderNotes`, `serializeMemory/setSection/getSection`,
   `addWaitingConversation/addChronosEntry/parseWaiting/setSection`.
-- `domain/budget.ts`: `worth(note)` = kind + use(min 7) + recency − size, Pins geschützt,
-  `applyBudget(memory, budget)` archiviert aufsteigend nach Worth mit Grund-String
+- `domain/budget.ts`: `worth(note)` = kind + use(min 7) + recency − size, pins protected,
+  `applyBudget(memory, budget)` archives ascending by worth with reason string
   `nicht berührt seit <datum>, <n>-mal abgerufen`.
-- `domain/lifecycle/ops.ts`: `applyOps` (add/update/supersede/close/drop) auf Arbeitskopie;
-  kein Löschen, `update` weigert sich bei Textwachstum.
-- `domain/lifecycle/{shared,remember,memorize,review}.ts`: Proposal-Flow mit Staleness-Prüfung
-  (`baseFingerprint`), Waiting-Limit-Bruch, Transcript-Cap, Budget-Clamp.
-- `prompts/worker.ts`: Worker-Prompts + `parseOps`/`parseRemember` mit Warnungen statt Fehler.
-- `integration/transcript.ts`: `session.context` → gekappte USER/ASSISTENT-Zeilen
-  (Tool-/Synthetic-/System-Teile raus).
-- `integration/commands.ts`: `remember|memorize|review|proposals|apply|reject` dazu.
+- `domain/lifecycle/ops.ts`: `applyOps` (add/update/supersede/close/drop) on the working copy;
+  no deletion, `update` refuses on text growth.
+- `domain/lifecycle/{shared,remember,memorize,review}.ts`: proposal flow with staleness check
+  (`baseFingerprint`), waiting-limit breach, transcript cap, budget clamp.
+- `prompts/worker.ts`: worker prompts + `parseOps`/`parseRemember` with warnings instead of errors.
+- `integration/transcript.ts`: `session.context` → truncated USER/ASSISTANT lines
+  (tool/synthetic/system parts out).
+- `integration/commands.ts`: `remember|memorize|review|proposals|apply|reject` added.
 
-`npm run typecheck`, `npm run smoke` (Domain + Lifecycle) und `npm run smoke:commands`
-(Command-Wiring mit Stub-Context) grün.
+`npm run typecheck`, `npm run smoke` (domain + lifecycle) and `npm run smoke:commands`
+(command wiring with stub context) green.
 
-**M4 — erledigt (2026-12-12).** Code unter `plugins/experts/src/`:
+**M4 — done (2026-12-12).** Code under `plugins/experts/src/`:
 
-- `redaction.ts`: 11 Regeln mit per-Regel-`build`-Callback (Zuweisungs-Regeln behalten
-  Schlüssel und Trenner wörtlich bei, rotieren nur den Wert); `generate.ts`
-  (`redactedGenerate`/`redactionNote`) ist der zentrale Guard — beide Call-Sites laufen
-  darüber, ein Bypass ist nicht möglich. Die Anzahl geht nur in Command-Ausgabe/Tool-Metadaten,
-  nie der Inhalt.
-- `integration/hint.ts`: `createHintController` zählt User-Nachrichten pro Session im
-  Plugin-Storage (`experts.hint.<sessionID>`, Threshold `hintAfter`, Clamp 0–100) und setzt den
-  Hinweis als Instructions-Entry `experts.hint` (`session.instructions.entry.put/remove`);
-  Storage-/Instructions-Fehler werden geschluckt. `hint.onClean` (nach `remember`) entfernt ihn.
-- `storage/history.ts`: `takeSnapshot` (MAX 20, älteste werden beim Schreiben verworfen),
-  `snapshotSummary`; `undo` verifiziert `fingerprint(memory) === meta.after`, sonst
-  `ExpertError("stale")` — neuere Hand-Edits werden nie still verworfen. Der Snapshot wird bei
-  Erfolg verbraucht.
-- `/expert history|undo` Command.
+- `redaction.ts`: 11 rules with per-rule `build` callback (assignment rules keep
+  key and separator verbatim, rotating only the value); `generate.ts`
+  (`redactedGenerate`/`redactionNote`) is the central guard — both call sites run
+  through it, a bypass is not possible. The count goes only into command output/tool metadata,
+  never the content.
+- `integration/hint.ts`: `createHintController` counts user messages per session in the
+  plugin storage (`experts.hint.<sessionID>`, threshold `hintAfter`, clamp 0–100) and sets the
+  hint as instructions entry `experts.hint` (`session.instructions.entry.put/remove`);
+  storage/instructions errors are swallowed. `hint.onClean` (after `remember`) removes it.
+- `storage/history.ts`: `takeSnapshot` (MAX 20, oldest are discarded on write),
+  `snapshotSummary`; `undo` verifies `fingerprint(memory) === meta.after`, otherwise
+  `ExpertError("stale")` — newer hand edits are never silently discarded. The snapshot is
+  consumed on success.
+- `/expert history|undo` command.
 
-`npm run typecheck`, `npm run smoke` und `npm run smoke:commands` grün.
+`npm run typecheck`, `npm run smoke` and `npm run smoke:commands` green.
 
-**M5 — erledigt (2026-12-12).** RPC + GUI:
+**M5 — done (2026-12-12).** RPC + GUI:
 
-- `src/rpc.ts`: PURE geteilter Vertrag — 12 Methoden (`list`/`get`/`create`/`update`/`remove`/
-  `remember`/`memorize`/`review`/`proposals`/`apply`/`reject`/`consult`), 2 Events (`changed`,
-  `proposals`), DTOs + JSON-Schemas; `EventObjectSchema` (Index-Signatur) für Event-Schemas, da der
-  Host das Literal `type: "object"` verlangt.
-- `src/integration/rpc.ts`: `createRpcHandlers(ctx, options, emit)`-Fabrik; Handler akzeptieren
-  `unknown` und casten intern zu DTOs. Alle `consult`/`remember`/`memorize` laufen durch
+- `src/rpc.ts`: PURE shared contract — 12 methods (`list`/`get`/`create`/`update`/`remove`/
+  `remember`/`memorize`/`review`/`proposals`/`apply`/`reject`/`consult`), 2 events (`changed`,
+  `proposals`), DTOs + JSON schemas; `EventObjectSchema` (index signature) for event schemas, since the
+  host requires the literal `type: "object"`.
+- `src/integration/rpc.ts`: `createRpcHandlers(ctx, options, emit)` factory; handlers accept
+  `unknown` and cast internally to DTOs. All `consult`/`remember`/`memorize` run through
   `redactedGenerate`.
-- `src/index.ts`: registriert via `ctx.rpc.register(Experts, handlers)`; Dispose über
+- `src/index.ts`: registers via `ctx.rpc.register(Experts, handlers)`; dispose via
   `registration.dispose()`.
-- `src/gui.tsx`: Solid-GUI — Settings-Page (id `experts`) + Side-Panel (region `side`);
-  englische Beschriftungen; nur Host-Primitives (`ctx.ui.Markdown`, `ctx.dialogs.confirm`,
-  `ctx.toast.show`); Invalidierung über `events.on("changed"/"proposals")`.
-- Build: `package.json`-Exports `./rpc` + `./gui-experimental`; `vite.config.ts` (`gui()`-Preset);
-  Dev-Deps `solid-js`, `vite` (≥6, Peer von `@opencode/plugin`), `vite-plugin-solid`.
+- `src/gui.tsx`: Solid GUI — settings page (id `experts`) + side panel (region `side`);
+  English labels; only host primitives (`ctx.ui.Markdown`, `ctx.dialogs.confirm`,
+  `ctx.toast.show`); invalidation via `events.on("changed"/"proposals")`.
+- Build: `package.json` exports `./rpc` + `./gui-experimental`; `vite.config.ts` (`gui()` preset);
+  dev deps `solid-js`, `vite` (≥6, peer of `@opencode/plugin`), `vite-plugin-solid`.
 
-`npm run typecheck`, `npm run build` (→ `dist/gui-experimental.cjs`), `npm run smoke` und
-`npm run smoke:commands` grün. Alle Meilensteine M1–M5 sind gebaut.
+`npm run typecheck`, `npm run build` (→ `dist/gui-experimental.cjs`), `npm run smoke` and
+`npm run smoke:commands` green. All milestones M1–M5 are built.
 
 ---
 
-## 13. Offene Punkte (beim Bau klären, keine Blocker)
+## 13. Open points (to clarify during the build, no blockers)
 
-1. Argument-Format von `prompt.text` bei `/expert new billing Hallo` — empirisch testen.
-2. Exakte `session.context`-Nachrichtenform (Rollen, Tool-Teile) für Transkript-Cap.
-3. `experimental.idle`-Payload für den Lern-Hinweis.
-4. Ob globale `plugins`-Einträge in Desktop 2.2.5 einen App-Neustart brauchen.
-5. Default-Modell von `experimental.generate.text` ohne `model` (wir setzen es explizit).
-6. `ctx.skill.transform` + `reload()` nach CRUD (geplant: ja).
-7. GUI: `./gui-experimental` als vorab gebautes CJS-Bundle (`@opencode/plugin/gui/vite`), Phase 2.
+1. Argument format of `prompt.text` for `/expert new billing Hallo` — test empirically.
+2. Exact `session.context` message shape (roles, tool parts) for transcript cap.
+3. `experimental.idle` payload for the learning hint.
+4. Whether global `plugins` entries need an app restart in Desktop 2.2.5.
+5. Default model of `experimental.generate.text` without `model` (we set it explicitly).
+6. `ctx.skill.transform` + `reload()` after CRUD (planned: yes).
+7. GUI: `./gui-experimental` as a prebuilt CJS bundle (`@opencode/plugin/gui/vite`), Phase 2.
