@@ -7,6 +7,7 @@ import {
   setSection,
 } from "../../storage/memory.js"
 import { ExpertError } from "../../storage/paths.js"
+import { readUse } from "../../storage/use.js"
 import { memorizePrompt, parseOps } from "../../prompts/worker.js"
 import { applyBudget } from "../budget.js"
 import { applyOps } from "./ops.js"
@@ -80,7 +81,12 @@ export async function memorize(input: { deps: LifecycleDeps; name: string }): Pr
     archiveBlocks.push(...result.archiveBlocks)
   }
 
-  const budget = applyBudget(working, deps.options.memoryBudgetTokens, (deps.now ?? (() => new Date()))().getTime())
+  const budget = applyBudget(
+    working,
+    deps.options.memoryBudgetTokens,
+    (deps.now ?? (() => new Date()))().getTime(),
+    readUse(deps.root, input.name),
+  )
   working = budget.text
   for (const entry of budget.archived) archiveBlocks.push(entry.block)
 

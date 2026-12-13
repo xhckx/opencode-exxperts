@@ -7,14 +7,16 @@ import { expertPaths, deriveName, ExpertError } from "../src/storage/paths.js"
 import { parseExpertDocument } from "../src/storage/expert.js"
 import { memoryStats, splitMemory } from "../src/storage/memory.js"
 import { parseArguments } from "../src/integration/commands.js"
-import { extractDate, normalizeText, recallText } from "../src/domain/recall.js"
+import { extractDate, normalizeText, recallText, countableRows } from "../src/domain/recall.js"
 import { rewriteExpertMentions } from "../src/integration/prompt-hook.js"
 import { consultExpert, formatModelRef, parseModelRef } from "../src/domain/consult.js"
 import { readOptions } from "../src/options.js"
 import { redactSecrets } from "../src/redaction.js"
 import { appendEvent, fingerprint } from "../src/storage/events.js"
 import { addWaitingConversation, clearWaiting, emptyMemory, getSection, parseNotes, parseWaiting, renderNotes } from "../src/storage/memory.js"
-import { applyBudget } from "../src/domain/budget.js"
+import { applyBudget, DEMOTION_SCORE } from "../src/domain/budget.js"
+import { readUse, flushUse } from "../src/storage/use.js"
+import { emptyUse, type UseRecord } from "../src/storage/use.js"
 import { applyOps } from "../src/domain/lifecycle/ops.js"
 import { applyProposal, proposalsFor, rejectProposal, type LifecycleDeps } from "../src/domain/lifecycle/shared.js"
 import { remember } from "../src/domain/lifecycle/remember.js"
@@ -113,6 +115,18 @@ try {
   const notesHits = recallText({ name: "billing", query: "Mahnung", memory: memoryWithNotes, archive: "" })
   assert.equal(notesHits.rows[0]?.id, "m-1")
 
+  // A recall only counts what it actually showed: note and archive rows with a
+  // real id; conversation and chronos rows, and rows without one, never count.
+  assert.deepEqual(
+    countableRows([
+      { date: null, source: "note", text: "x", id: "m-1" },
+      { date: null, source: "conversation", text: "y", id: "c-1" },
+      { date: null, source: "chronos", text: "z", id: "h-1" },
+      { date: null, source: "archive", text: "w" },
+    ]),
+    [{ id: "m-1", source: "note" }],
+  )
+
   const rewrites = rewriteExpertMentions("@billing Wie läuft das Mahnwesen?", new Set(["billing"]))
   assert.equal(rewrites.text, "expert:billing Wie läuft das Mahnwesen?")
   assert.deepEqual(rewrites.experts, ["billing"])
@@ -142,6 +156,13 @@ try {
   assert.equal(consulted.text, "Über SAP, Eskalation nach 30 Tagen.")
   assert.equal(consulted.model, "anthropic/claude-sonnet-5-5")
   assert.equal(await readFile(expertPaths(root, "billing").memory, "utf8"), memoryWithNotes)
+
+  // A consult counts only what its prompt actually showed: the note rows are
+  // recorded, conversation and chronos rows never count.
+  flushUse("billing")
+  const usedAfterConsult = readUse(root, "billing")
+  assert.ok((usedAfterConsult.notes["m-1"]?.hits ?? 0) >= 1)
+  assert.deepEqual(usedAfterConsult.archive, {})
 
   // --- M3: Redaction, Events, Notes, Budget, Ops ---
   const secret = redactSecrets("Token sk-abcDEF1234567890abcd und password=geheim")
@@ -231,6 +252,103 @@ try {
   assert.ok(getSection(budget.text, "Notes").includes("pin=true"))
   assert.ok(!getSection(budget.text, "Notes").includes("Erledigtes"))
   assert.match(budget.archived[0]?.reason ?? "", /nicht berührt seit/)
+
+  // --- M2b: upstream DEMOTION_SCORE model (2.2) ---
+  assert.deepEqual({ ...DEMOTION_SCORE }, {
+    practiceWeight: 3, factWeight: 1, eventWeight: 0, doneItemWeight: 0,
+    useCap: 3, recencyWeight: 2, recencyHorizonDays: 365, sizeDivisor: 50, sizeCap: 4,
+  })
+
+  // Scoring terms: kindWeight + min(useCap, log2(1+useCount)) + recencyWeight·max(0, 1−days/365)
+  // − min(sizeCap, tokens/sizeDivisor). With today = 2026-03-05:
+  //   m-1 fact  saved 2026-03-01 uses 0  → 1 + 0 + 2·(1−4/365) − 0.38
+  //   m-2 event saved 2026-03-01 uses 5  → 0 + 2.585 + 1.978 − 0.38
+  //   m-3 fact  saved 2021-05-05 uses 0  → 1 + 0 + 0 − 0.38
+  // The pinned note never leaves; the lowest score leaves first.
+  const scoreNotes = [
+    "# Memory: Score",
+    "",
+    "## Chronos",
+    "",
+    "## Notes",
+    "<!-- e: id=m-1 kind=fact saved=2026-03-01 uses=0 pin=true -->",
+    "- Gepinnte Notiz",
+    "",
+    "<!-- e: id=m-2 kind=fact saved=2026-03-01 uses=0 -->",
+    "- Junge Notiz",
+    "",
+    "<!-- e: id=m-3 kind=event saved=2026-03-01 uses=5 -->",
+    "- Ereignis mit Nutzung",
+    "",
+    "<!-- e: id=m-4 kind=fact saved=2021-05-05 uses=0 -->",
+    "- Alte Notiz",
+    "",
+    "## Open items",
+    "",
+    "## Waiting conversations",
+    "",
+  ].join("\n")
+  // Without a sidecar, m-2 (fact, 0 uses, saved 4 days ago) sorts below m-3
+  // (event, 5 uses): the use term lifts the event above the fact. The pinned
+  // note keeps 4 tokens of the total out of every clamp.
+  const plainBudget = applyBudget(scoreNotes, 12, Date.parse("2026-03-05"))
+  assert.deepEqual(plainBudget.archived.map((entry) => entry.id).sort(), ["m-2", "m-4"].sort())
+  assert.match(plainBudget.archived[0]?.reason ?? "", /nie abgerufen/)
+
+  // Sidecar hits raise the use count: m-2 with 3 sidecar hits scores above m-3
+  // now, so m-3 leaves instead and m-2 stays.
+  const usedRecord: UseRecord = { notes: { "m-2": { hits: 3, last: "2026-03-04" } }, archive: {} }
+  const sidecarBudget = applyBudget(scoreNotes, 12, Date.parse("2026-03-05"), usedRecord)
+  assert.deepEqual(sidecarBudget.archived.map((entry) => entry.id).sort(), ["m-3", "m-4"].sort())
+  assert.ok(getSection(sidecarBudget.text, "Notes").includes("Junge Notiz"))
+
+  // Tie-break: score asc → tokens desc → saved asc → id asc. Two equal-score
+  // notes of the same kind and the same saved date (4 + 16 = 20 tokens, budget
+  // 15): the larger one leaves first.
+  const tieNotes = [
+    "# Memory: Tie",
+    "",
+    "## Chronos",
+    "",
+    "## Notes",
+    "<!-- e: id=m-1 kind=fact saved=2026-03-01 uses=0 -->",
+    "- Kurze Notiz",
+    "",
+    "<!-- e: id=m-2 kind=fact saved=2026-03-01 uses=0 -->",
+    "- Deutlich längere Notiz mit deutlich mehr Inhalt als die erste",
+    "",
+    "## Open items",
+    "",
+    "## Waiting conversations",
+    "",
+  ].join("\n")
+  const tieBudget = applyBudget(tieNotes, 15, Date.parse("2026-03-05"))
+  assert.equal(tieBudget.archived[0]?.id, "m-2")
+
+  // Demotion order: notes saved today go last, even with the lowest score.
+  const todayNotes = [
+    "# Memory: Today",
+    "",
+    "## Chronos",
+    "",
+    "## Notes",
+    "<!-- e: id=m-1 kind=fact saved=2026-03-05 uses=0 -->",
+    "- Heutige Notiz die eigentlich raus müsste",
+    "",
+    "<!-- e: id=m-2 kind=fact saved=2026-03-01 uses=0 -->",
+    "- Ältere Notiz",
+    "",
+    "## Open items",
+    "",
+    "## Waiting conversations",
+    "",
+  ].join("\n")
+  const todayBudget = applyBudget(todayNotes, 12, Date.parse("2026-03-05"))
+  assert.equal(todayBudget.archived[0]?.id, "m-2")
+
+  // Sidecar default: an absent sidecar reads as no use, never throws.
+  const noSidecar = applyBudget(scoreNotes, 0, Date.parse("2026-03-05"), emptyUse())
+  assert.deepEqual(noSidecar.archived.map((entry) => entry.id).sort(), ["m-2", "m-3", "m-4"].sort())
 
   const badOps = parseOps("kein json hier")
   assert.equal(badOps.ops.length, 0)

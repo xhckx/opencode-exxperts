@@ -46,11 +46,13 @@ are written; the generator emits `fixtures/recall.json` from the pinned upstream
       trim ranks last-asc then hits-asc, never throws, id regex `^[a-zA-Z0-9_-]{1,160}$`,
       sidecar under hidden dir per local convention (like `.pending/`, `.history/`);
       behavior test `scripts/use-smoke.ts` (`npm run smoke:use`)
-- [ ] 2.2 Eviction score: upstream `DEMOTION_SCORE` formula
+- [x] 2.2 Eviction score: upstream `DEMOTION_SCORE` formula
       `{practiceWeight:3, factWeight:1, eventWeight:0, doneItemWeight:0, useCap:3, recencyWeight:2, recencyHorizonDays:365, sizeDivisor:50, sizeCap:4}`
       replacing local `{practice:4, fact:3, event:2, closed:1}` + `{use:3, recency:2, size:0.5}`;
       `useCount = marker uses + sidecar hits`; tie-break score → tokens desc → saved asc → id asc;
-      pinned + open items excluded; demotion order: non-today saved first, then today's
+      pinned + open items excluded; demotion order: non-today saved first, then today's;
+      `recordUse` wired into the recall/consult call sites — only shown note/archive
+      rows with a real id count, conversation and chronos rows never (`countableRows`)
 - [ ] 2.3 Budget settle on read: settings file (`<root>/.settings/maintenance.json` under the
       expert dir, hidden-dir convention), settled-once flag, never the memory file;
       `MIN/MAX/DEFAULT = 10_000/80_000/20_000`;

@@ -21,6 +21,20 @@ export interface RecallOptions {
   limit?: number
 }
 
+/**
+ * What a recall actually showed: the note and archive rows with a real id.
+ * Conversation and chronos rows, and rows without one, never count as use.
+ */
+export function countableRows(rows: readonly RecallRow[]): { id: string; source: "note" | "archive" }[] {
+  const shown: { id: string; source: "note" | "archive" }[] = []
+  for (const row of rows) {
+    if ((row.source === "note" || row.source === "archive") && typeof row.id === "string" && row.id.length > 0) {
+      shown.push({ id: row.id, source: row.source })
+    }
+  }
+  return shown
+}
+
 export interface RecallResult {
   name: string
   query: string

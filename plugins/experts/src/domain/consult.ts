@@ -2,7 +2,8 @@ import { Model } from "@opencode/plugin"
 import type { ExpertOptions } from "../options.js"
 import { buildConsultPrompt } from "../prompts/consult.js"
 import { getExpert, type ExpertDetail } from "./registry.js"
-import { recallExpert, type RecallRow } from "./recall.js"
+import { countableRows, recallExpert, type RecallRow } from "./recall.js"
+import { recordUse } from "../storage/use.js"
 
 /** Structural model reference; the promise API decodes refs to plain strings. */
 export interface ModelLike {
@@ -106,6 +107,10 @@ export async function consultExpert(input: ConsultInput): Promise<ConsultResult>
     scopes: ["notes", "open", "waiting", "chronos", "archive"],
     limit: input.recallLimit ?? 5,
   })
+
+  // What the prompt showed counts as use; a recall never counts what it did not
+  // put in front of the model.
+  recordUse(input.root, expert.name, countableRows(recall.rows))
 
   const built = buildConsultPrompt({
     expert,

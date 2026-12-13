@@ -3,8 +3,9 @@ import type { Plugin } from "@opencode/plugin"
 import type { ExpertOptions } from "../options.js"
 import { consultExpert } from "../domain/consult.js"
 import { redactedGenerate } from "../generate.js"
-import { ALL_SCOPES, recallExpert, type RecallResult, type RecallScope } from "../domain/recall.js"
+import { ALL_SCOPES, countableRows, recallExpert, type RecallResult, type RecallScope } from "../domain/recall.js"
 import { listExperts, type ExpertSummary } from "../domain/registry.js"
+import { recordUse } from "../storage/use.js"
 
 type Context = Plugin.Context
 
@@ -239,6 +240,7 @@ export async function registerTools(ctx: Context, options: ExpertOptions): Promi
             ...(scopes && scopes.length > 0 ? { scopes } : {}),
             ...(limit !== undefined ? { limit } : {}),
           })
+          recordUse(options.root, name, countableRows(result.rows))
           return {
             content: formatRecall(result),
             metadata: {
