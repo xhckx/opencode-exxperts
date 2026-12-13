@@ -26,14 +26,13 @@ Fixture-based behavior tests pinning upstream output; runner via tsx, no test fr
 (mirrors `scripts/smoke.ts` node:assert pattern). Add `npm run conformance` to
 `plugins/experts/package.json`.
 
-Status: renderer (`render.ts`) and ground-truth generator (`generate.ts`) are written; the
-generator emits `fixtures/recall.json` from the pinned upstream module. Runner and npm script
-are not yet built.
+Status: renderer (`render.ts`), ground-truth generator (`generate.ts`) and runner (`run.ts`)
+are written; the generator emits `fixtures/recall.json` from the pinned upstream module.
 
 - [x] 1.1a Renderer `test/conformance/render.ts` (doc set → local on-disk memory + archive text)
 - [x] 1.1b Ground-truth generator `test/conformance/generate.ts` (runs the pinned upstream pure
       module, writes `fixtures/*.json`)
-- [ ] 1.1c Runner `test/conformance/run.ts` (loads fixtures, renders doc set, runs local
+- [x] 1.1c Runner `test/conformance/run.ts` (loads fixtures, renders doc set, runs local
       `recallText`, asserts order/total) + `conformance` npm script
 - [ ] 1.2 Fixtures: extend generator to cover every algorithm being ported (scoring, ranking,
       recall, sidecar merge/trim, budget settle math, archive reason wording, growth-slack rule,
@@ -57,7 +56,7 @@ are not yet built.
       `to = min(MAX, max(MIN, max(DEFAULT, ceil(size·1.25/1000)·1000)))`;
       write path refuses out-of-range ("The memory budget must be between 10000 and 80000 tokens."),
       read path clamps silently
-- [ ] 2.4 Recall: BM25 `k1=1.2 b=0.75` + DE/EN suffix stemming (floors per upstream) +
+- [x] 2.4 Recall: BM25 `k1=1.2 b=0.75` + DE/EN suffix stemming (floors per upstream) +
       prefix ≥5 chars + topic bonus 0.1 + date tie-break newest-first;
       stopword sets folded through `foldWordVariants`
 - [ ] 2.5 Undo restores archive lines (archive is append-only; undo rolls back memory only today —
