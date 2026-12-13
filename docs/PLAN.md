@@ -1,0 +1,81 @@
+# Upstream conformance plan
+
+Goal: bring `plugins/experts` into algorithmic conformance with the original EXXETA/exxperts
+(reference clone pinned at commit `b898e85`, v0.16.2). Strategy: port upstream *algorithms*,
+adapted to the local plugin API and the local section model (`Chronos / Notes / Open items /
+Waiting conversations` — a deliberate adaptation, kept). User-facing reason wording stays German;
+docs and GUI labels are English.
+
+Reference anchor: [CONFORMANCE.md](./CONFORMANCE.md) — upstream constants and algorithms with
+file:line refs, pinned to `b898e85`. ADR: [0006-upstream-conformance](./adr/0006-upstream-conformance.md).
+
+Working rules:
+- Each step: red test first, then implementation, then green. Commit per step.
+- Monitoring mechanism (drift checker / CI) is deferred — not built in this plan (Phase 3, deferred).
+- Commit messages in English; user-facing command messages in German.
+- Keep this file updated after each step (status checkboxes).
+
+## Phase 0 — reference anchor
+
+- [x] 0.1 Conformance reference doc with upstream constants/algorithms + file:line refs (`docs/CONFORMANCE.md`)
+- [x] 0.2 ADR 0006 "upstream conformance" (`docs/adr/0006-upstream-conformance.md`)
+
+## Phase 1 — test harness (`plugins/experts/test/conformance/`)
+
+Fixture-based behavior tests pinning upstream output; runner via tsx, no test framework
+(mirrors `scripts/smoke.ts` node:assert pattern). Add `npm run conformance` to
+`plugins/experts/package.json`.
+
+- [ ] 1.1 Harness skeleton: `test/conformance/run.ts` (runner), fixtures dir, `conformance` script
+- [ ] 1.2 Fixtures: upstream outputs for the algorithms being ported (scoring, ranking, recall,
+      sidecar merge/trim, budget settle math, archive reason wording, growth-slack rule,
+      consult trim markers)
+
+## Phase 2 — implementation, in impact order (red → green, commit per step)
+
+- [ ] 2.1 Use-tracking sidecar `src/storage/use.ts`: read/record/trim,
+      `MEMORY_USE_MAX_IDS = 5000`, 200 ms coalesced writes with `timer.unref()` + exit flush,
+      merge-on-write (hits add, later day wins via ISO-day string compare),
+      trim ranks last-asc then hits-asc, never throws, id regex `^[a-zA-Z0-9_-]{1,160}$`,
+      sidecar under hidden dir per local convention (like `.pending/`, `.history/`)
+- [ ] 2.2 Eviction score: upstream `DEMOTION_SCORE` formula
+      `{practiceWeight:3, factWeight:1, eventWeight:0, doneItemWeight:0, useCap:3, recencyWeight:2, recencyHorizonDays:365, sizeDivisor:50, sizeCap:4}`
+      replacing local `{practice:4, fact:3, event:2, closed:1}` + `{use:3, recency:2, size:0.5}`;
+      `useCount = marker uses + sidecar hits`; tie-break score → tokens desc → saved asc → id asc;
+      pinned + open items excluded; demotion order: non-today saved first, then today's
+- [ ] 2.3 Budget settle on read: settings file (`<root>/.settings/maintenance.json` under the
+      expert dir, hidden-dir convention), settled-once flag, never the memory file;
+      `MIN/MAX/DEFAULT = 10_000/80_000/20_000`;
+      `to = min(MAX, max(MIN, max(DEFAULT, ceil(size·1.25/1000)·1000)))`;
+      write path refuses out-of-range ("The memory budget must be between 10000 and 80000 tokens."),
+      read path clamps silently
+- [ ] 2.4 Recall: BM25 `k1=1.2 b=0.75` + DE/EN suffix stemming (floors per upstream) +
+      prefix ≥5 chars + topic bonus 0.1 + date tie-break newest-first;
+      stopword sets folded through `foldWordVariants`
+- [ ] 2.5 Undo restores archive lines (archive is append-only; undo rolls back memory only today —
+      conform: archive lines of an undone proposal are removed on undo)
+- [ ] 2.6 Growth slack 12 chars: `REVIEW_GROWTH_SLACK_CHARS = 12`, limit = sourceChars + 12;
+      refusal message names the rule; `REVIEW_MAX_OPS = 24`, `REVIEW_MAX_TEXT_CHARS = 2000`,
+      topic title 2–60 chars
+- [ ] 2.7 Two-stage remember + density targets: `REMEMBER_TAIL_SHARE=0.3`,
+      `REMEMBER_MARGIN_SHARE=0.1`, `REMEMBER_PART_NOTE_CEILING_TOKENS=1_500`,
+      `REMEMBER_PART_PARALLELISM=3`, `REMEMBER_CEILING_STEP_TOKENS=250`,
+      `REMEMBER_SPLIT_DEPTH=2`; densities `compact|standard|rich`;
+      constitution rule: "Must-keep material survives every density budget, including short-session
+      caps: shed other material first, and exceed the target slightly rather than drop it."
+- [ ] 2.8 Staged consult: exchange caps/trim markers —
+      `CONSULT_QUESTION_MAX_CHARS=4_000` (error
+      "consult question is too long: {len} characters exceeds the {max}-character limit"),
+      `CONSULT_MAX_STACK_EXCHANGES=20`, `CONSULT_PRIOR_ANSWER_MAX_CHARS=2_000`,
+      trim marker `"[earlier answer trimmed; full text was visible in the consult card]"`
+      (append as `slice + "\n" + marker`), boundary cap `16_000`;
+      prior exchanges rendered as "## Prior exchanges in this consult" ABOVE current question,
+      `### Exchange {n}` numbered, intro line "These are earlier questions in this same consult and
+      your own prior answers, re-fed so you can build on them…"; empty section omitted entirely
+      (single-shot prompt unchanged)
+- [ ] 2.9 pin/merge/move ops + removal guard: `PIN_PROTECTED_OPS=["archive","close"]`
+      (pinned note takes no archive and no close, checked at review-ops.ts:918 equivalent)
+
+## Phase 3 — monitoring (DEFERRED)
+
+- [ ] 3.1 Upstream drift checker / CI — deferred per user decision; do not build now.
