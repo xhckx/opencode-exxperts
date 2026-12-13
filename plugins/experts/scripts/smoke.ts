@@ -32,8 +32,9 @@ import {
   MEMORY_BUDGET_DEFAULT_TOKENS,
 } from "../src/storage/maintenance.js"
 import { emptyUse, type UseRecord } from "../src/storage/use.js"
+import { removeArchiveBlocks } from "../src/storage/archive.js"
 import { applyOps } from "../src/domain/lifecycle/ops.js"
-import { applyProposal, proposalsFor, rejectProposal, type LifecycleDeps } from "../src/domain/lifecycle/shared.js"
+import { applyProposal, proposalsFor, rejectProposal, undo, type LifecycleDeps } from "../src/domain/lifecycle/shared.js"
 import { remember } from "../src/domain/lifecycle/remember.js"
 import { memorize } from "../src/domain/lifecycle/memorize.js"
 import { review } from "../src/domain/lifecycle/review.js"
@@ -583,6 +584,103 @@ try {
   const revMemory = await readFile(expertPaths(root, "rev").memory, "utf8")
   assert.ok(getSection(revMemory, "Notes").includes("- Kurz"))
   assert.ok(!getSection(revMemory, "Notes").includes("sehr langer"))
+
+  // --- M4: undo rolls the archive back (2.5) ---
+  await createExpert(root, { title: "Undo", name: "undotech" })
+  await writeFile(
+    expertPaths(root, "undotech").memory,
+    [
+      "# Memory: Undo",
+      "",
+      "## Chronos",
+      "",
+      "## Notes",
+      "<!-- e: id=m-1 kind=fact saved=2026-01-01 uses=0 -->",
+      "- Bestand der ins Archiv soll",
+      "",
+      "## Open items",
+      "",
+      "## Waiting conversations",
+      "",
+    ].join("\n"),
+  )
+  // The archive already holds earlier blocks: an undo only ever takes back the
+  // lines the undone proposal added, never anything older.
+  const earlierArchive = [
+    "# Archive",
+    "",
+    "## 2026-01-01 — alte Geschichte",
+    "",
+    "- Erster Bestand",
+    "",
+    "## 2026-02-01 — zweite Geschichte",
+    "",
+    "- Zweiter Bestand",
+    "",
+  ].join("\n")
+  await writeFile(expertPaths(root, "undotech").archive, earlierArchive)
+
+  const fakeUndoReview: LifecycleDeps["generate"] = async () => ({
+    text: '[{"op":"drop","id":"m-1","reason":"veraltet"}]',
+  })
+  const undotechDeps = baseDeps(fakeUndoReview)
+  const undoReview = await review({ deps: undotechDeps, name: "undotech", depth: "wording+archive" })
+  const undoApplied = await applyProposal(undotechDeps, undoReview.proposalId)
+  assert.equal(undoApplied.archivedBlocks, 1)
+  const undotechMemory = await readFile(expertPaths(root, "undotech").memory, "utf8")
+  assert.ok(!getSection(undotechMemory, "Notes").includes("ins Archiv"))
+  const undotechArchive = await readFile(expertPaths(root, "undotech").archive, "utf8")
+  assert.match(undotechArchive, /veraltet/)
+
+  // An undo rolls the archive back: the lines the proposal added are removed,
+  // the earlier blocks stay.
+  const undoOutcome = await undo(undotechDeps, "undotech")
+  assert.equal(undoOutcome.restored, true)
+  assert.equal(undoOutcome.archiveBlocks, 1)
+  const undotechArchiveAfter = await readFile(expertPaths(root, "undotech").archive, "utf8")
+  assert.ok(!undotechArchiveAfter.includes("veraltet"))
+  assert.match(undotechArchiveAfter, /alte Geschichte/)
+  assert.match(undotechArchiveAfter, /zweite Geschichte/)
+  const undotechMemoryAfter = await readFile(expertPaths(root, "undotech").memory, "utf8")
+  assert.ok(getSection(undotechMemoryAfter, "Notes").includes("ins Archiv"))
+
+  // The snapshot is consumed: a second undo finds nothing to roll back.
+  let secondUndoError: unknown
+  try {
+    await undo(undotechDeps, "undotech")
+  } catch (error) {
+    secondUndoError = error
+  }
+  assert.ok(secondUndoError instanceof ExpertError && secondUndoError.code === "not-found")
+
+  // removeArchiveBlocks takes back exactly the lines it is given, and nothing
+  // else: a block that is not in the file leaves the file untouched.
+  const probeArchive = join(root, "probe-archive.md")
+  const threeBlocks = [
+    "## 2026-01-01 — erste",
+    "",
+    "- Erster Bestand",
+    "",
+    "## 2026-02-01 — zweite",
+    "",
+    "- Zweiter Bestand",
+    "",
+    "## 2026-03-01 — dritte",
+    "",
+    "- Dritter Bestand",
+    "",
+  ].join("\n")
+  await writeFile(probeArchive, threeBlocks)
+  assert.equal(
+    await removeArchiveBlocks(probeArchive, ["## 2026-02-01 — zweite\n\n- Zweiter Bestand"]),
+    1,
+  )
+  const probeAfter = await readFile(probeArchive, "utf8")
+  assert.ok(!probeAfter.includes("Zweiter Bestand"))
+  assert.ok(probeAfter.includes("Erster Bestand"))
+  assert.ok(probeAfter.includes("Dritter Bestand"))
+  assert.equal(await removeArchiveBlocks(probeArchive, ["## 2020-01-01 — gelöscht"]), 0)
+  assert.equal(await readFile(probeArchive, "utf8"), probeAfter)
 
   const trash = await removeExpert(root, "billing")
   assert.match(trash, /\.trash\/billing-/)

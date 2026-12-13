@@ -25,6 +25,8 @@ export interface SnapshotMeta {
   before: string
   /** SHA-256 of the memory the write produced. */
   after: string
+  /** The archive lines the write added, so an undo can take them back out. */
+  archiveAppend?: string
 }
 
 const INDEX_FILE = "index.json"
@@ -70,7 +72,7 @@ export async function listSnapshots(paths: ExpertPaths, name: string): Promise<S
  */
 export async function takeSnapshot(
   paths: ExpertPaths,
-  input: { name: string; action: string; content: string; after: string; now?: () => Date },
+  input: { name: string; action: string; content: string; after: string; archiveAppend?: string; now?: () => Date },
 ): Promise<SnapshotMeta> {
   const now = input.now ?? (() => new Date())
   const stamp = now().toISOString()
@@ -81,6 +83,7 @@ export async function takeSnapshot(
     created: stamp,
     before: fingerprint(input.content),
     after: input.after,
+    ...(input.archiveAppend ? { archiveAppend: input.archiveAppend } : {}),
   }
   await mkdir(historyDir(paths), { recursive: true, mode: 0o700 })
   await writeFile(snapshotPath(paths, meta.id), input.content, { mode: 0o600 })

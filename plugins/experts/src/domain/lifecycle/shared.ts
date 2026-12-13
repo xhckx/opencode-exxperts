@@ -1,7 +1,7 @@
 import type { ExpertOptions } from "../../options.js"
 import type { GenerateText, ModelLike } from "../consult.js"
 import { getExpert, type ExpertDetail } from "../registry.js"
-import { appendArchive, readArchiveFile } from "../../storage/archive.js"
+import { appendArchive, readArchiveFile, removeArchiveBlocks } from "../../storage/archive.js"
 import { appendEvent, fingerprint } from "../../storage/events.js"
 import { writeFileAtomic } from "../../storage/atomic.js"
 import { dropSnapshot, listSnapshots, readSnapshot, takeSnapshot } from "../../storage/history.js"
@@ -111,7 +111,13 @@ export async function applyProposal(deps: LifecycleDeps, proposalId: string): Pr
     const memoryWritten = record.memory !== current
     if (memoryWritten) {
       // Snapshot the pre-write state before the first byte changes (M4 history).
-      await takeSnapshot(paths, { name: record.name, action: record.action, content: current, after: fingerprint(record.memory) })
+      await takeSnapshot(paths, {
+        name: record.name,
+        action: record.action,
+        content: current,
+        after: fingerprint(record.memory),
+        ...(record.archiveAppend ? { archiveAppend: record.archiveAppend } : {}),
+      })
       await writeFileAtomic(paths.memory, record.memory)
       after = fingerprint(record.memory)
     }
@@ -148,12 +154,15 @@ export interface UndoResult {
   name: string
   snapshotId: string
   restored: boolean
+  /** Archive lines the undo took back out. */
+  archiveBlocks: number
 }
 
 /**
- * Restores the memory to the state before the newest (or a named) snapshot.
- * The live memory must still match the snapshot's `after` fingerprint, so an
- * undo can never silently drop newer edits. The snapshot is consumed on success.
+ * Restores the memory to the state before the newest (or a named) snapshot and
+ * takes the archive lines the proposal added back out. The live memory must
+ * still match the snapshot's `after` fingerprint, so an undo can never silently
+ * drop newer edits. The snapshot is consumed on success.
  */
 export async function undo(deps: LifecycleDeps, name: string, snapshotId?: string): Promise<UndoResult> {
   const { detail, paths, memory } = await loadExpert(deps.root, name)
@@ -175,9 +184,12 @@ export async function undo(deps: LifecycleDeps, name: string, snapshotId?: strin
     }
     if (content === memory) {
       await dropSnapshot(paths, target.id)
-      return { name: detail.name, snapshotId: target.id, restored: false }
+      return { name: detail.name, snapshotId: target.id, restored: false, archiveBlocks: 0 }
     }
     await writeFileAtomic(paths.memory, content)
+    const archiveBlocks = meta.archiveAppend
+      ? await removeArchiveBlocks(paths.archive, splitArchiveBlocks(meta.archiveAppend))
+      : 0
     await appendEvent(paths.events, {
       type: "undo",
       detail: `snapshot=${target.id} restore ${detail.name}`,
@@ -185,7 +197,7 @@ export async function undo(deps: LifecycleDeps, name: string, snapshotId?: strin
       memoryAfter: meta.before,
     })
     await dropSnapshot(paths, target.id)
-    return { name: detail.name, snapshotId: target.id, restored: true }
+    return { name: detail.name, snapshotId: target.id, restored: true, archiveBlocks }
   })
 }
 

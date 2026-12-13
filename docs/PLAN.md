@@ -64,8 +64,11 @@ are written; the generator emits `fixtures/recall.json` from the pinned upstream
 - [x] 2.4 Recall: BM25 `k1=1.2 b=0.75` + DE/EN suffix stemming (floors per upstream) +
       prefix ≥5 chars + topic bonus 0.1 + date tie-break newest-first;
       stopword sets folded through `foldWordVariants`
-- [ ] 2.5 Undo restores archive lines (archive is append-only; undo rolls back memory only today —
-      conform: archive lines of an undone proposal are removed on undo)
+- [x] 2.5 Undo restores archive lines (archive is append-only; undo rolls back memory only today —
+      conform: archive lines of an undone proposal are removed on undo);
+      the snapshot meta records the `archiveAppend` it took, `removeArchiveBlocks`
+      takes exactly those lines back out (one occurrence per block, never an
+      older line); `UndoResult.archiveBlocks` + German command message
 - [ ] 2.6 Growth slack 12 chars: `REVIEW_GROWTH_SLACK_CHARS = 12`, limit = sourceChars + 12;
       refusal message names the rule; `REVIEW_MAX_OPS = 24`, `REVIEW_MAX_TEXT_CHARS = 2000`,
       topic title 2–60 chars

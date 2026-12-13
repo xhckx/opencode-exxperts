@@ -238,6 +238,9 @@ async function executeCommand(
       return result.restored
         ? [
             `Memory von "${result.name}" auf den Zustand vor dem letzten Schreibzug zurückgesetzt.`,
+            ...(result.archiveBlocks > 0
+              ? [`Archiv: ${result.archiveBlocks} ${result.archiveBlocks === 1 ? "Eintrag" : "Einträge"} zurückgerollt.`]
+              : []),
             `Snapshot ${result.snapshotId} verbraucht.`,
           ].join("\n")
         : [`Snapshot ${result.snapshotId}: Memory war bereits identisch, nichts zurückgesetzt.`].join("\n")
