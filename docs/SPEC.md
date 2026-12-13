@@ -81,7 +81,7 @@ Laden: Verzeichnis unter `.opencode/plugins/experts/` (Projekt, lädt automatisc
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
     {
-      "package": "/Users/andre.haucke/aidev/opencode-experts/plugins/experts",
+      "package": "<pfad>/plugins/experts",
       "options": {
         "root": "~/.local/share/opencode/experts",
         "memoryBudgetTokens": 20000,
