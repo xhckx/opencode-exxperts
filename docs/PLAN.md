@@ -40,11 +40,12 @@ are written; the generator emits `fixtures/recall.json` from the pinned upstream
 
 ## Phase 2 — implementation, in impact order (red → green, commit per step)
 
-- [ ] 2.1 Use-tracking sidecar `src/storage/use.ts`: read/record/trim,
-      `MEMORY_USE_MAX_IDS = 5000`, 200 ms coalesced writes with `timer.unref()` + exit flush,
+- [x] 2.1 Use-tracking sidecar `src/storage/use.ts`: read/record/trim,
+      `USE_MAX_IDS = 5000`, 200 ms coalesced writes with `timer.unref()` + exit flush,
       merge-on-write (hits add, later day wins via ISO-day string compare),
       trim ranks last-asc then hits-asc, never throws, id regex `^[a-zA-Z0-9_-]{1,160}$`,
-      sidecar under hidden dir per local convention (like `.pending/`, `.history/`)
+      sidecar under hidden dir per local convention (like `.pending/`, `.history/`);
+      behavior test `scripts/use-smoke.ts` (`npm run smoke:use`)
 - [ ] 2.2 Eviction score: upstream `DEMOTION_SCORE` formula
       `{practiceWeight:3, factWeight:1, eventWeight:0, doneItemWeight:0, useCap:3, recencyWeight:2, recencyHorizonDays:365, sizeDivisor:50, sizeCap:4}`
       replacing local `{practice:4, fact:3, event:2, closed:1}` + `{use:3, recency:2, size:0.5}`;

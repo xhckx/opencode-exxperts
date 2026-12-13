@@ -15,6 +15,7 @@
     "build": "vite build",
     "smoke": "tsx scripts/smoke.ts",
     "smoke:commands": "tsx scripts/command-smoke.ts",
+    "smoke:use": "tsx scripts/use-smoke.ts",
     "conformance": "tsx test/conformance/run.ts"
   },
   "dependencies": {
