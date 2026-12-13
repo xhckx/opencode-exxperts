@@ -84,3 +84,11 @@ cd plugins/experts
 npm install
 npm run typecheck && npm run build && npm run smoke && npm run smoke:commands
 ```
+
+## Credits
+
+This plugin transfers the concept of [exxperts](https://github.com/EXXETA/exxperts) —
+"AI colleagues that learn and remember, on your machine, under your control" — to OpenCode:
+persistent AI colleagues with governed, approval-gated memory (Remember → Memorize → Review),
+local-first storage, and human-approved writes. Thank you to the EXXETA team for the
+original idea and the design decisions behind it.
