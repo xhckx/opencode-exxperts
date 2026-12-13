@@ -15,7 +15,22 @@ import { redactSecrets } from "../src/redaction.js"
 import { appendEvent, fingerprint } from "../src/storage/events.js"
 import { addWaitingConversation, clearWaiting, emptyMemory, getSection, parseNotes, parseWaiting, renderNotes } from "../src/storage/memory.js"
 import { applyBudget, DEMOTION_SCORE } from "../src/domain/budget.js"
-import { readUse, flushUse } from "../src/storage/use.js"
+import {
+  emptyUse,
+  readUse,
+  flushUse,
+  type UseRecord,
+} from "../src/storage/use.js"
+import {
+  maintenancePath,
+  readMaintenance,
+  writeMaintenance,
+  settleBudget,
+  effectiveBudgetTokens,
+  MEMORY_BUDGET_MIN_TOKENS,
+  MEMORY_BUDGET_MAX_TOKENS,
+  MEMORY_BUDGET_DEFAULT_TOKENS,
+} from "../src/storage/maintenance.js"
 import { emptyUse, type UseRecord } from "../src/storage/use.js"
 import { applyOps } from "../src/domain/lifecycle/ops.js"
 import { applyProposal, proposalsFor, rejectProposal, type LifecycleDeps } from "../src/domain/lifecycle/shared.js"
@@ -349,6 +364,117 @@ try {
   // Sidecar default: an absent sidecar reads as no use, never throws.
   const noSidecar = applyBudget(scoreNotes, 0, Date.parse("2026-03-05"), emptyUse())
   assert.deepEqual(noSidecar.archived.map((entry) => entry.id).sort(), ["m-2", "m-3", "m-4"].sort())
+
+  // --- M2c: maintenance settings and budget settle (2.3) ---
+  assert.equal(MEMORY_BUDGET_MIN_TOKENS, 10_000)
+  assert.equal(MEMORY_BUDGET_MAX_TOKENS, 80_000)
+  assert.equal(MEMORY_BUDGET_DEFAULT_TOKENS, 20_000)
+
+  // The settings file lives under the expert's hidden `.settings/` directory,
+  // never inside the memory file.
+  assert.equal(
+    maintenancePath(root, "billing"),
+    join(expertPaths(root, "billing").dir, ".settings", "maintenance.json"),
+  )
+
+  // Read path: an absent or malformed file reads as the defaults, never throws.
+  assert.deepEqual(readMaintenance(root, "ghost"), {
+    schemaVersion: 1,
+    memoryBudgetTokens: MEMORY_BUDGET_DEFAULT_TOKENS,
+    memoryBudgetSettled: false,
+    updatedAt: "",
+  })
+
+  // Write path: an out-of-range budget is refused with the exact message, and
+  // a non-number is refused too.
+  assert.throws(
+    () => writeMaintenance(root, "billing", { memoryBudgetTokens: MEMORY_BUDGET_MIN_TOKENS - 1 }),
+    /The memory budget must be between 10000 and 80000 tokens\./,
+  )
+  assert.throws(
+    () => writeMaintenance(root, "billing", { memoryBudgetTokens: MEMORY_BUDGET_MAX_TOKENS + 1 }),
+    /The memory budget must be between 10000 and 80000 tokens\./,
+  )
+  assert.throws(
+    () => writeMaintenance(root, "billing", { memoryBudgetTokens: "30000" as unknown as number }),
+    /memoryBudgetTokens must be a number/,
+  )
+
+  // Write + read round-trip; the file carries the schema and the stamp.
+  writeMaintenance(root, "billing", { memoryBudgetTokens: 45_000 }, new Date("2026-03-05T10:00:00.000Z"))
+  const written = readMaintenance(root, "billing")
+  assert.equal(written.memoryBudgetTokens, 45_000)
+  assert.equal(written.updatedAt, "2026-03-05T10:00:00.000Z")
+  const settingsFile = JSON.parse(await readFile(maintenancePath(root, "billing"), "utf8"))
+  assert.equal(settingsFile.schemaVersion, 1)
+  assert.equal(settingsFile.memoryBudgetTokens, 45_000)
+
+  // Read path clamps silently: a hand-edited file outside the range still yields
+  // a usable budget.
+  await writeFile(
+    maintenancePath(root, "billing"),
+    JSON.stringify({ schemaVersion: 1, memoryBudgetTokens: 999_999, memoryBudgetSettled: true }),
+  )
+  assert.equal(readMaintenance(root, "billing").memoryBudgetTokens, MEMORY_BUDGET_MAX_TOKENS)
+  await writeFile(
+    maintenancePath(root, "billing"),
+    JSON.stringify({ schemaVersion: 1, memoryBudgetTokens: 5 }),
+  )
+  assert.equal(readMaintenance(root, "billing").memoryBudgetTokens, MEMORY_BUDGET_MIN_TOKENS)
+
+  // Settle: the first read of an unsettled expert's budget raises it to its own
+  // size plus a quarter (at least the default, at most the ceiling), and the
+  // settings file records the flag and the move — the memory file is never
+  // touched.
+  await createExpert(root, { title: "Settle Big", name: "settlebig" })
+  const bigNote = "- ".repeat(1) + "x".repeat(40_000 - 2)
+  const bigMemory = [
+    "# Memory: Settle Big",
+    "",
+    "## Chronos",
+    "",
+    "## Notes",
+    "<!-- e: id=m-1 kind=fact saved=2026-01-01 uses=0 -->",
+    bigNote,
+    "",
+    "## Open items",
+    "",
+    "## Waiting conversations",
+    "",
+  ].join("\n")
+  await writeFile(expertPaths(root, "settlebig").memory, bigMemory)
+  const bigSize = memoryStats(bigMemory).tokens
+  const bigTo = Math.min(
+    MEMORY_BUDGET_MAX_TOKENS,
+    Math.max(MEMORY_BUDGET_MIN_TOKENS, Math.max(MEMORY_BUDGET_DEFAULT_TOKENS, Math.ceil((bigSize * 1.25) / 1000) * 1000)),
+  )
+  const bigSettlement = settleBudget(root, "settlebig", options)
+  assert.deepEqual(bigSettlement, { settled: bigTo !== options.memoryBudgetTokens, from: options.memoryBudgetTokens, to: bigTo })
+  assert.equal(readMaintenance(root, "settlebig").memoryBudgetSettled, true)
+  assert.equal(readMaintenance(root, "settlebig").memoryBudgetTokens, bigTo)
+  if (bigTo !== options.memoryBudgetTokens) {
+    assert.equal(readMaintenance(root, "settlebig").memoryBudgetSettledTo, bigTo)
+  }
+  assert.equal(await readFile(expertPaths(root, "settlebig").memory, "utf8"), bigMemory)
+
+  // The question is asked exactly once: a second settle changes nothing.
+  const secondSettlement = settleBudget(root, "settlebig", options)
+  assert.deepEqual(secondSettlement, { settled: false, from: bigTo, to: bigTo })
+
+  // An expert whose budget is not the default keeps what it has: the settle
+  // records the flag and the budget, and never recomputes.
+  const keptOptions = readOptions({ root, memoryBudgetTokens: 30_000, defaultModel: "openai/gpt-5" })
+  await createExpert(root, { title: "Settle Kept", name: "settlekept" })
+  await writeFile(expertPaths(root, "settlekept").memory, bigMemory)
+  const keptSettlement = settleBudget(root, "settlekept", keptOptions)
+  assert.deepEqual(keptSettlement, { settled: false, from: 30_000, to: 30_000 })
+  assert.equal(readMaintenance(root, "settlekept").memoryBudgetTokens, 30_000)
+  assert.equal(readMaintenance(root, "settlekept").memoryBudgetSettled, true)
+
+  // The accessor consumers use: the settled file wins when it exists, otherwise
+  // the configured option.
+  assert.equal(effectiveBudgetTokens(root, "settlebig", options), bigTo)
+  assert.equal(effectiveBudgetTokens(root, "ghost", options), MEMORY_BUDGET_DEFAULT_TOKENS)
 
   const badOps = parseOps("kein json hier")
   assert.equal(badOps.ops.length, 0)

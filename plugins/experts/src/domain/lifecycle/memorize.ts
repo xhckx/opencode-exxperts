@@ -8,6 +8,7 @@ import {
 } from "../../storage/memory.js"
 import { ExpertError } from "../../storage/paths.js"
 import { readUse } from "../../storage/use.js"
+import { effectiveBudgetTokens } from "../../storage/maintenance.js"
 import { memorizePrompt, parseOps } from "../../prompts/worker.js"
 import { applyBudget } from "../budget.js"
 import { applyOps } from "./ops.js"
@@ -83,7 +84,7 @@ export async function memorize(input: { deps: LifecycleDeps; name: string }): Pr
 
   const budget = applyBudget(
     working,
-    deps.options.memoryBudgetTokens,
+    effectiveBudgetTokens(deps.root, input.name, deps.options),
     (deps.now ?? (() => new Date()))().getTime(),
     readUse(deps.root, input.name),
   )

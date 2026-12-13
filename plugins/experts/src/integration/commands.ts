@@ -8,6 +8,7 @@ import {
   type ExpertSummary,
 } from "../domain/registry.js"
 import { ExpertError, expertPaths, isName } from "../storage/paths.js"
+import { effectiveBudgetTokens } from "../storage/maintenance.js"
 import { applyProposal, proposalsFor, rejectProposal, snapshotSummary, undo, type LifecycleDeps } from "../domain/lifecycle/shared.js"
 import { remember } from "../domain/lifecycle/remember.js"
 import { memorize } from "../domain/lifecycle/memorize.js"
@@ -44,7 +45,7 @@ const HELP = [
 function formatMemory(summary: ExpertSummary, options: ExpertOptions): string {
   const { notes, openItems, waiting, tokens } = summary.memory
   const model = summary.model ?? options.defaultModel ?? "Session-Modell"
-  return `${notes} Notes · ${openItems} Open · ${waiting} Waiting · ~${tokens}/${options.memoryBudgetTokens} Tokens · Modell: ${model}`
+  return `${notes} Notes · ${openItems} Open · ${waiting} Waiting · ~${tokens}/${effectiveBudgetTokens(options.root, summary.name, options)} Tokens · Modell: ${model}`
 }
 
 function formatList(experts: ExpertSummary[], options: ExpertOptions): string {
@@ -180,7 +181,7 @@ async function executeCommand(
       const outcome = await memorize({ deps, name })
       return [
         `Vorschlag ${outcome.proposalId} erstellt (memorize für ${outcome.name}).`,
-        `${outcome.conversations} Conversation(s) verdichtet, ~${outcome.tokens}/${options.memoryBudgetTokens} Tokens` +
+        `${outcome.conversations} Conversation(s) verdichtet, ~${outcome.tokens}/${effectiveBudgetTokens(options.root, outcome.name, options)} Tokens` +
           (outcome.remaining > 0 ? `, ${outcome.remaining} bleiben offen` : ""),
         outcome.applied.length > 0 ? `Ops: ${outcome.applied.slice(0, 10).join("; ")}` : "Ops: keine",
         outcome.archived > 0 ? `Archiv: ${outcome.archived} Einträge vorgeschlagen` : "Archiv: unverändert",

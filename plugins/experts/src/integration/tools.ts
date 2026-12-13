@@ -6,6 +6,7 @@ import { redactedGenerate } from "../generate.js"
 import { ALL_SCOPES, countableRows, recallExpert, type RecallResult, type RecallScope } from "../domain/recall.js"
 import { listExperts, type ExpertSummary } from "../domain/registry.js"
 import { recordUse } from "../storage/use.js"
+import { effectiveBudgetTokens } from "../storage/maintenance.js"
 
 type Context = Plugin.Context
 
@@ -80,7 +81,7 @@ function formatList(experts: ExpertSummary[], options: ExpertOptions): string {
     const description = expert.description ? ` — ${expert.description}` : ""
     return [
       `${expert.name.padEnd(width)}  ${expert.title}${description}`,
-      `${" ".repeat(width + 4)}${expert.memory.notes} Notes · ${expert.memory.openItems} Open · ${expert.memory.waiting} Waiting · ~${expert.memory.tokens}/${options.memoryBudgetTokens} Tokens · Modell: ${modelLabel(expert, options)}`,
+      `${" ".repeat(width + 4)}${expert.memory.notes} Notes · ${expert.memory.openItems} Open · ${expert.memory.waiting} Waiting · ~${expert.memory.tokens}/${effectiveBudgetTokens(options.root, expert.name, options)} Tokens · Modell: ${modelLabel(expert, options)}`,
     ].join("\n")
   })
   return [`${experts.length} Experte(n):`, ...lines].join("\n")

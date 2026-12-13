@@ -53,12 +53,14 @@ are written; the generator emits `fixtures/recall.json` from the pinned upstream
       pinned + open items excluded; demotion order: non-today saved first, then today's;
       `recordUse` wired into the recall/consult call sites — only shown note/archive
       rows with a real id count, conversation and chronos rows never (`countableRows`)
-- [ ] 2.3 Budget settle on read: settings file (`<root>/.settings/maintenance.json` under the
+- [x] 2.3 Budget settle on read: settings file (`<root>/.settings/maintenance.json` under the
       expert dir, hidden-dir convention), settled-once flag, never the memory file;
       `MIN/MAX/DEFAULT = 10_000/80_000/20_000`;
       `to = min(MAX, max(MIN, max(DEFAULT, ceil(size·1.25/1000)·1000)))`;
       write path refuses out-of-range ("The memory budget must be between 10000 and 80000 tokens."),
-      read path clamps silently
+      read path clamps silently; only a default budget is raised — an explicitly
+      set budget is kept; lifecycle consumers read the effective budget
+      (`effectiveBudgetTokens`: settings file once it exists, configured option while it does not)
 - [x] 2.4 Recall: BM25 `k1=1.2 b=0.75` + DE/EN suffix stemming (floors per upstream) +
       prefix ≥5 chars + topic bonus 0.1 + date tie-break newest-first;
       stopword sets folded through `foldWordVariants`

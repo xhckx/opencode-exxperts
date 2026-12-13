@@ -4,6 +4,7 @@ import { buildConsultPrompt } from "../prompts/consult.js"
 import { getExpert, type ExpertDetail } from "./registry.js"
 import { countableRows, recallExpert, type RecallRow } from "./recall.js"
 import { recordUse } from "../storage/use.js"
+import { effectiveBudgetTokens } from "../storage/maintenance.js"
 
 /** Structural model reference; the promise API decodes refs to plain strings. */
 export interface ModelLike {
@@ -116,7 +117,7 @@ export async function consultExpert(input: ConsultInput): Promise<ConsultResult>
     expert,
     question: input.question,
     hits: recall.rows,
-    budgetTokens: input.options.memoryBudgetTokens,
+    budgetTokens: effectiveBudgetTokens(input.root, expert.name, input.options),
   })
 
   if (input.signal?.aborted) throw new Error("Konsultation abgebrochen.")
