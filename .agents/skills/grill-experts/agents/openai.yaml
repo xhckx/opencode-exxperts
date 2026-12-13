@@ -1,0 +1,6 @@
+interface:
+  display_name: "Grill Experts"
+  short_description: "Grill and manage Experten for OpenCode sessions"
+
+policy:
+  allow_implicit_invocation: false
