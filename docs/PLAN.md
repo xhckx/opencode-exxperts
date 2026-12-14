@@ -76,12 +76,21 @@ are written; the generator emits `fixtures/recall.json` from the pinned upstream
       rules live in `domain/lifecycle/ops.ts` and apply to add/update/supersede; prompts and
       the review docstring state the rule; note ids are minted as before (a superseded id is
       reused by its replacement — the archive keeps the historical row)
-- [ ] 2.7 Two-stage remember + density targets: `REMEMBER_TAIL_SHARE=0.3`,
+- [x] 2.7 Two-stage remember + density targets: `REMEMBER_TAIL_SHARE=0.3`,
       `REMEMBER_MARGIN_SHARE=0.1`, `REMEMBER_PART_NOTE_CEILING_TOKENS=1_500`,
       `REMEMBER_PART_PARALLELISM=3`, `REMEMBER_CEILING_STEP_TOKENS=250`,
       `REMEMBER_SPLIT_DEPTH=2`; densities `compact|standard|rich`;
       constitution rule: "Must-keep material survives every density budget, including short-session
       caps: shed other material first, and exceed the target slightly rather than drop it."
+      (stated verbatim in the stage-B prompt); the algorithm lives in
+      `domain/lifecycle/two-stage.ts` (planning and measuring only, no calls), the prompt
+      builders in `prompts/worker.ts` (part/final prompts, high-level and shortening
+      retries, the unread-range sentence); orchestration in
+      `domain/lifecycle/remember.ts`: a transcript over the effective budget is read in
+      parts on up to three parallel lanes, a refused or empty part is read again in
+      halves down to quarters (depth 2), a stretch still unread leaves its messages
+      named in the final call; stage B is a single call — no outer retry loop,
+      because local has no page-from-notes assembler and no failure-driven trigger
 - [ ] 2.8 Staged consult: exchange caps/trim markers —
       `CONSULT_QUESTION_MAX_CHARS=4_000` (error
       "consult question is too long: {len} characters exceeds the {max}-character limit"),

@@ -12,6 +12,35 @@ import { rewriteExpertMentions } from "../src/integration/prompt-hook.js"
 import { consultExpert, formatModelRef, parseModelRef } from "../src/domain/consult.js"
 import { readOptions } from "../src/options.js"
 import { redactSecrets } from "../src/redaction.js"
+import { estimateTokens } from "../src/storage/memory.js"
+import {
+  REMEMBER_TAIL_SHARE,
+  REMEMBER_MARGIN_SHARE,
+  REMEMBER_PART_NOTE_CEILING_TOKENS,
+  REMEMBER_PART_PARALLELISM,
+  REMEMBER_CEILING_STEP_TOKENS,
+  REMEMBER_SPLIT_DEPTH,
+  baseDensityTarget,
+  effectiveDensityTarget,
+  rememberPartsTargetTokens,
+  unitsOf,
+  packParts,
+  pickTail,
+  splitTextAtParagraphs,
+  splitRememberStretch,
+  countPartNoteMustKeeps,
+  countBodyMustKeeps,
+  missingKeepRequests,
+  planRememberParts,
+  RememberTooLargeError,
+  type RememberItem,
+} from "../src/domain/lifecycle/two-stage.js"
+import {
+  rememberPartPrompt,
+  rememberFinalPrompt,
+  rememberPartShortenPrompt,
+  withHighLevelLines,
+} from "../src/prompts/worker.js"
 import { appendEvent, fingerprint } from "../src/storage/events.js"
 import { addWaitingConversation, clearWaiting, emptyMemory, getSection, parseNotes, parseWaiting, renderNotes } from "../src/storage/memory.js"
 import { applyBudget, DEMOTION_SCORE } from "../src/domain/budget.js"
@@ -31,7 +60,6 @@ import {
   MEMORY_BUDGET_MAX_TOKENS,
   MEMORY_BUDGET_DEFAULT_TOKENS,
 } from "../src/storage/maintenance.js"
-import { emptyUse, type UseRecord } from "../src/storage/use.js"
 import { removeArchiveBlocks } from "../src/storage/archive.js"
 import {
   applyOps,
@@ -785,6 +813,225 @@ try {
   assert.ok(probeAfter.includes("Dritter Bestand"))
   assert.equal(await removeArchiveBlocks(probeArchive, ["## 2020-01-01 — gelöscht"]), 0)
   assert.equal(await readFile(probeArchive, "utf8"), probeAfter)
+
+  // --- 2.7: two-stage remember (Teile, Density-Ziele, Notzes-Zäunung) ---
+  assert.equal(REMEMBER_TAIL_SHARE, 0.3)
+  assert.equal(REMEMBER_MARGIN_SHARE, 0.1)
+  assert.equal(REMEMBER_PART_NOTE_CEILING_TOKENS, 1_500)
+  assert.equal(REMEMBER_PART_PARALLELISM, 3)
+  assert.equal(REMEMBER_CEILING_STEP_TOKENS, 250)
+  assert.equal(REMEMBER_SPLIT_DEPTH, 2)
+
+  assert.deepEqual(baseDensityTarget("compact"), { max: 200 })
+  assert.deepEqual(baseDensityTarget("standard"), { min: 200, max: 500 })
+  assert.deepEqual(baseDensityTarget("rich"), { min: 500, max: 900 })
+
+  assert.deepEqual(effectiveDensityTarget("standard", 375).targetTokens, { max: 120 })
+  assert.equal(effectiveDensityTarget("standard", 375).shortSessionMode, "very-short")
+  assert.deepEqual(effectiveDensityTarget("standard", 376).targetTokens, { max: 180 })
+  assert.equal(effectiveDensityTarget("standard", 376).shortSessionMode, "short")
+  assert.deepEqual(effectiveDensityTarget("standard", 750).targetTokens, { max: 180 })
+  assert.deepEqual(effectiveDensityTarget("standard", 751).targetTokens, { min: 200, max: 500 })
+  assert.equal(effectiveDensityTarget("standard", 751).shortSessionMode, "none")
+
+  // The target grows with the parts read, and never past twice the base.
+  assert.deepEqual(rememberPartsTargetTokens("standard", 1), { min: 200, max: 500 })
+  assert.deepEqual(rememberPartsTargetTokens("standard", 2), { min: 200, max: 750 })
+  assert.deepEqual(rememberPartsTargetTokens("standard", 3), { min: 200, max: 1_000 })
+  assert.deepEqual(rememberPartsTargetTokens("standard", 10), { min: 200, max: 1_000 })
+  assert.deepEqual(rememberPartsTargetTokens("compact", 4), { max: 400 })
+  assert.deepEqual(rememberPartsTargetTokens("rich", 2), { min: 500, max: 1_150 })
+
+  const twoStageContext = { title: "Billing", density: "standard" as const, memory: "", steering: undefined }
+  const twoStageItem = (role: "user" | "assistant", text: string): RememberItem => ({ role, text })
+  // "NUTZER: " + 40 x = 47 Zeichen → 12 Tokens, +2; "ASSISTENT: " + 40 = 52 → 13, +2.
+  const twoStageUnits = unitsOf([
+    twoStageItem("user", "x".repeat(40)),
+    twoStageItem("assistant", "x".repeat(40)),
+    twoStageItem("user", "x".repeat(40)),
+    twoStageItem("assistant", "x".repeat(40)),
+  ])
+  assert.equal(twoStageUnits.length, 4)
+  assert.ok(twoStageUnits.every((unit) => unit.items.length === 1))
+  assert.equal(twoStageUnits[0]?.tokens, 14)
+  assert.equal(twoStageUnits[1]?.tokens, 15)
+  assert.equal(twoStageUnits[0]?.startsTurn, true)
+  assert.equal(twoStageUnits[1]?.startsTurn, false)
+
+  // Eine Turn, die passt, bleibt ganz; eine turn, die nicht mehr passt, beginnt ein neues Teil.
+  const twoStagePacked = packParts(twoStageUnits, 30)
+  assert.equal(twoStagePacked.length, 2)
+  assert.equal(twoStagePacked[0]?.items.length, 2)
+  assert.equal(twoStagePacked[1]?.items.length, 2)
+
+  // pickTail: die neuesten Einheiten, die passen, ohne eine Einheit zu teilen.
+  assert.equal(pickTail(twoStageUnits, 20), 3)
+  assert.equal(pickTail(twoStageUnits, 100), 0)
+  assert.equal(pickTail(twoStageUnits, 0), 4)
+
+  assert.deepEqual(splitTextAtParagraphs("kurz", 10), ["kurz"])
+  assert.deepEqual(splitTextAtParagraphs("aaa\n\n" + "b".repeat(25) + "\n\nccc", 10), [
+    "aaa",
+    "b".repeat(10),
+    "b".repeat(10),
+    "b".repeat(5) + "\n\nccc",
+  ])
+
+  const twoStageStretch = { items: [twoStageItem("user", "a".repeat(800)), twoStageItem("assistant", "b".repeat(800))] }
+  const twoStageHalves = splitRememberStretch(twoStageStretch)
+  assert.ok(twoStageHalves)
+  assert.equal(twoStageHalves![0]!.items.length, 1)
+  assert.equal(twoStageHalves![1]!.items.length, 1)
+  assert.equal(twoStageHalves![0]!.items[0]!.text, "a".repeat(800))
+  assert.equal(twoStageHalves![1]!.items[0]!.text, "b".repeat(800))
+  assert.equal(splitRememberStretch({ items: [twoStageItem("user", "hi")] }), null)
+
+  assert.equal(countPartNoteMustKeeps('MUST-KEEP:\n- "merke das": die Regel X\nFACTS:\n- y'), 1)
+  assert.equal(countPartNoteMustKeeps("MUST-KEEP:\nNone.\nFACTS:\n- y"), 0)
+  assert.equal(countPartNoteMustKeeps("keine Sektion"), 0)
+  assert.equal(countBodyMustKeeps("- die must-keep Regel\nmust-keep erneut"), 2)
+
+  const twoStageNote = 'MUST-KEEP:\n- "merke das": die Regel X ist wichtig\nFACTS:\n- y'
+  assert.deepEqual(missingKeepRequests([twoStageNote], "## Zusammenfassung\nKurztext"), ['- "merke das": die Regel X ist wichtig'])
+  assert.deepEqual(missingKeepRequests([twoStageNote], '- "merke das": die Regel X ist wichtig'), [])
+
+  // Stage A: die Maschine-Kontrakt-Labels bleiben englisch, die Anweisungen deutsch.
+  const twoStagePartPrompt = rememberPartPrompt({
+    context: twoStageContext,
+    items: [twoStageItem("user", "bitte merken: X")],
+    partNumber: 2,
+    partCount: 3,
+  })
+  assert.ok(twoStagePartPrompt.includes("MUST-KEEP:"))
+  assert.ok(twoStagePartPrompt.includes("FACTS:"))
+  assert.ok(twoStagePartPrompt.includes("DECISIONS AND CORRECTIONS:"))
+  assert.ok(twoStagePartPrompt.includes("PRODUCED:"))
+  assert.ok(twoStagePartPrompt.includes("OPEN THREADS:"))
+  assert.ok(twoStagePartPrompt.includes("ARC:"))
+  assert.ok(twoStagePartPrompt.includes("OPEN AT THE END OF THIS PART:"))
+  assert.ok(twoStagePartPrompt.includes("Teil 2 von 3"))
+  assert.ok(twoStagePartPrompt.includes("bitte merken: X"))
+  assert.ok(twoStagePartPrompt.includes(String(REMEMBER_PART_NOTE_CEILING_TOKENS)))
+
+  const twoStageFinal = rememberFinalPrompt({
+    context: twoStageContext,
+    notes: ['MUST-KEEP:\n- "merke das": die Regel X ist wichtig'],
+    parts: [{ items: [twoStageItem("user", "a")] }],
+    tail: { items: [twoStageItem("assistant", "b")] },
+    readCount: 2,
+  })
+  assert.ok(
+    twoStageFinal.prompt.includes(
+      "Must-keep material survives every density budget, including short-session caps: shed other material first, and exceed the target slightly rather than drop it.",
+    ),
+  )
+  assert.ok(twoStageFinal.prompt.includes("## Zusammenfassung"))
+  assert.ok(twoStageFinal.prompt.includes("## Merken"))
+
+  const twoStageShorten = rememberPartShortenPrompt(twoStagePartPrompt, 2_000)
+  assert.ok(twoStageShorten.startsWith(twoStagePartPrompt.trimEnd()))
+  assert.ok(twoStageShorten.includes("2000"))
+  assert.ok(twoStageShorten.includes(String(REMEMBER_PART_NOTE_CEILING_TOKENS)))
+
+  const twoStageHigh = withHighLevelLines(twoStagePartPrompt)
+  assert.ok(twoStageHigh.startsWith(twoStagePartPrompt.trimEnd()))
+  assert.ok(twoStageHigh.includes("## auf hoher Ebene lesen"))
+
+  // Der Plan: Tail-Kappe, Margin und die Acht-Runden-Schleife.
+  const twoStagePlanItems = Array.from({ length: 6 }, (_, index) =>
+    twoStageItem(index % 2 === 0 ? "user" : "assistant", "x".repeat(40 * (index + 1))),
+  )
+  const twoStageEmptyOverhead =
+    estimateTokens(rememberPartPrompt({ context: twoStageContext, items: [], partNumber: 1, partCount: 1 })) +
+    REMEMBER_PART_NOTE_CEILING_TOKENS
+
+  // Ein Gespräch, das ganz in die Tail-Kappe passt, lässt kein Teil übrig:
+  // die Single-Pass-Runde hat es schon gelesen, der Plan weigert sich.
+  let twoStageSwallowed: unknown
+  try {
+    planRememberParts(twoStageContext, twoStagePlanItems, 20_000)
+  } catch (error) {
+    twoStageSwallowed = error
+  }
+  assert.ok(twoStageSwallowed instanceof RememberTooLargeError)
+  assert.ok((twoStageSwallowed as Error).message.includes("zu lang"))
+
+  // Eine Tail-Kappe, die die neueste Einheit ganz aufnimmt, schneidet davor:
+  // die Teile tragen den Rest, die Kappe den Schluss.
+  const twoStageCapped = planRememberParts(twoStageContext, twoStagePlanItems, 20_000, { maxTailTokens: 70 })
+  assert.equal(twoStageCapped.budget, 20_000)
+  assert.equal(twoStageCapped.parts.length, 1)
+  assert.equal(twoStageCapped.parts[0]!.items.length, 5)
+  assert.equal(twoStageCapped.tail.items.length, 1)
+  assert.equal(twoStageCapped.tailTokens, 65)
+  assert.equal(twoStageCapped.readCount, 2)
+  assert.equal(twoStageCapped.partContentTokens, 20_000 - twoStageEmptyOverhead)
+  assert.ok(twoStageCapped.tailTokens <= 70)
+
+  // Eine Kappe unter der letzten Einheit: die Tail bleibt leer, alles wird als
+  // ein Teil gelesen.
+  const twoStageZeroTail = planRememberParts(twoStageContext, twoStagePlanItems, 20_000, { maxTailTokens: 40 })
+  assert.equal(twoStageZeroTail.tail.items.length, 0)
+  assert.equal(twoStageZeroTail.tailTokens, 0)
+  assert.equal(twoStageZeroTail.parts.length, 1)
+  assert.equal(twoStageZeroTail.parts[0]!.items.length, 6)
+  assert.equal(twoStageZeroTail.readCount, 1)
+
+  // Die Retry-Grenzen: eine Asked-Größe, die das ganze Gespräch nicht hält,
+  // halbiert es; die Teile folgen der Asked-Größe, die Kappe den Rest.
+  const twoStageHalved = planRememberParts(twoStageContext, twoStagePlanItems, 20_000, {
+    maxPartTokens: 60,
+    maxTailTokens: 50,
+  })
+  assert.equal(twoStageHalved.parts.length, 2)
+  assert.equal(twoStageHalved.parts[0]!.items.length, 4)
+  assert.equal(twoStageHalved.parts[1]!.items.length, 2)
+  assert.equal(twoStageHalved.tail.items.length, 0)
+  assert.equal(twoStageHalved.tailTokens, 0)
+  assert.equal(twoStageHalved.readCount, 2)
+
+  // Ein Budget, das nicht einmal die Teile und die Marge trägt, weigert sich.
+  let twoStageTooLarge: unknown
+  try {
+    planRememberParts(twoStageContext, twoStagePlanItems, 1_100)
+  } catch (error) {
+    twoStageTooLarge = error
+  }
+  assert.ok(twoStageTooLarge instanceof RememberTooLargeError)
+  assert.ok((twoStageTooLarge as Error).message.includes("zu lang"))
+
+  // Der Trigger: ein Transkript, das den Budget-Token übersteigt, wird in Teilen
+  // gelesen. Ein explizit gesetztes Budget (die Untergrenze) bleibt erhalten, also
+  // liegt die Kappe unter der Transcriptgröße und die zweistufige Runde beginnt.
+  await createExpert(root, { title: "Long", name: "long" })
+  const longOptions = readOptions({ root, memoryBudgetTokens: MEMORY_BUDGET_MIN_TOKENS, defaultModel: "openai/gpt-5" })
+  const longPrompts: string[] = []
+  const twoStageRemember: LifecycleDeps["generate"] = async (input) => {
+    longPrompts.push(input.prompt)
+    if (input.prompt.includes("## Was notiert werden soll, in dieser Reihenfolge")) {
+      // Stage A: the note this part earns.
+      return { text: "## Zusammenfassung\nTeil A gelesen.\n\n## Merken (wörtlich)\n- Regel Y." }
+    }
+    // Stage B: the final entry, assembled from the notes.
+    return { text: "## Zusammenfassung\nLang.\n\n## Merken (wörtlich)\n- Regel Y." }
+  }
+  const longDeps = baseDeps(twoStageRemember, { options: longOptions })
+  const longTranscript = `NUTZER: ${"x".repeat(41_000)}`
+  const longOutcome = await remember({ deps: longDeps, name: "long", transcript: longTranscript })
+  assert.ok(estimateTokens(longTranscript) > effectiveBudgetTokens(root, "long", longOptions))
+  // Two stages, in order: a part prompt first, the final prompt last, and the
+  // final prompt carries the notes the parts wrote.
+  assert.ok(longPrompts.length >= 2)
+  assert.ok(longPrompts[0]!.includes("Teil 1 von"))
+  const finalPrompt = longPrompts[longPrompts.length - 1]!
+  assert.ok(finalPrompt.includes("## Notizen zu den früheren Teilen des Gesprächs"))
+  assert.ok(finalPrompt.includes("Teil A gelesen."))
+  assert.equal(longOutcome.statements.length, 1)
+  assert.equal(longOutcome.statements[0], "Regel Y.")
+  const appliedLong = await applyProposal(longDeps, longOutcome.proposalId)
+  assert.equal(appliedLong.action, "remember")
+  const longMemoryAfter = await readFile(expertPaths(root, "long").memory, "utf8")
+  assert.ok(longMemoryAfter.includes("Regel Y"))
 
   const trash = await removeExpert(root, "billing")
   assert.match(trash, /\.trash\/billing-/)
