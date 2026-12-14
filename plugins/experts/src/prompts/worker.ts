@@ -12,12 +12,14 @@ import { estimateTokens } from "../storage/memory.js"
 export type NoteKind = "practice" | "fact" | "event" | "closed"
 
 export interface WorkerOp {
-  op: "add" | "update" | "supersede" | "close" | "drop" | "archive"
+  op: "add" | "update" | "supersede" | "merge" | "close" | "pin" | "move" | "drop" | "archive"
   id?: string
+  ids?: string[]
   topic?: string
   text?: string
   kind?: NoteKind
   reason?: string
+  because?: string
   pinned?: boolean
 }
 
@@ -26,7 +28,7 @@ export interface ParsedOps {
   warnings: string[]
 }
 
-const OPS = new Set<WorkerOp["op"]>(["add", "update", "supersede", "close", "drop", "archive"])
+const OPS = new Set<WorkerOp["op"]>(["add", "update", "supersede", "merge", "close", "pin", "move", "drop", "archive"])
 const KINDS = new Set<NoteKind>(["practice", "fact", "event", "closed"])
 
 function extractJson(text: string): string | null {
@@ -69,21 +71,36 @@ export function parseOps(text: string): ParsedOps {
       ? (candidate.kind as NoteKind)
       : undefined
     const text = typeof candidate.text === "string" ? candidate.text.trim() : undefined
-    if ((op === "add" || op === "update" || op === "supersede") && !text) {
+    const ids = Array.isArray(candidate.ids)
+      ? candidate.ids
+          .filter((id): id is string => typeof id === "string" && id.trim() !== "")
+          .map((id) => (id as string).trim())
+      : []
+    if ((op === "add" || op === "update" || op === "supersede" || op === "merge") && !text) {
       warnings.push(`Op #${index + 1} (${op}) ohne text.`)
       return
     }
-    if (op !== "add" && typeof candidate.id !== "string") {
+    if (op === "merge" && ids.length === 0) {
+      warnings.push(`Op #${index + 1} (merge) ohne ids.`)
+      return
+    }
+    if (op !== "add" && op !== "merge" && typeof candidate.id !== "string") {
       warnings.push(`Op #${index + 1} (${op}) ohne id.`)
+      return
+    }
+    if (op === "move" && !(typeof candidate.topic === "string" && candidate.topic.trim())) {
+      warnings.push(`Op #${index + 1} (move) ohne topic.`)
       return
     }
     ops.push({
       op: op as WorkerOp["op"],
       ...(typeof candidate.id === "string" ? { id: candidate.id } : {}),
+      ...(op === "merge" ? { ids } : {}),
       ...(typeof candidate.topic === "string" && candidate.topic.trim() ? { topic: candidate.topic.trim() } : {}),
       ...(text ? { text } : {}),
       ...(kind ? { kind } : {}),
       ...(typeof candidate.reason === "string" && candidate.reason.trim() ? { reason: candidate.reason.trim() } : {}),
+      ...(typeof candidate.because === "string" && candidate.because.trim() ? { because: candidate.because.trim() } : {}),
       ...(typeof candidate.pinned === "boolean" ? { pinned: candidate.pinned } : {}),
     })
   })
@@ -157,6 +174,9 @@ export function memorizePrompt(input: MemorizePromptInput): string {
     '- {"op":"add","topic":"…","text":"- …","kind":"practice|fact|event|closed","pinned":false}  neue Note',
     '- {"op":"update","id":"m-3","text":"- …"}  vorhandene Note präzisieren (Text darf höchstens 12 Zeichen länger werden)',
     '- {"op":"supersede","id":"m-2","text":"- …","topic":"…","kind":"…"}  alte Note ersetzen',
+    '- {"op":"merge","ids":["m-1","m-5"],"text":"- …"}  mehrere Notes zu einer zusammenführen (die erste id überlebt)',
+    '- {"op":"pin","id":"m-6","because":"…"}  Note fest pinnen (sie bleibt im Memory)',
+    '- {"op":"move","id":"m-7","topic":"…"}  Note unter ein anderes Topic verschieben',
     '- {"op":"close","id":"o-1","reason":"…"}  offenen Punkt schließen',
     '- {"op":"drop","id":"m-4","reason":"…"}  Note ins Archiv (nie löschen)',
     "",
@@ -165,6 +185,7 @@ export function memorizePrompt(input: MemorizePromptInput): string {
     "- Existierende Notes (unten) wiederverwenden statt doppelt anzulegen; nur bei echter Änderung updaten.",
     "- Höchstens 24 Ops; jeder Text höchstens 2000 Zeichen; ein Topic-Titel ist 2–60 Zeichen ohne \"#\"-Zeichen.",
     "- Fakten/Praktiken mit `kind` versehen; explizit vom Nutzer als wichtig markiertes mit `pinned:true`.",
+    "- Eine gepinnte Note (`pin=true`) bleibt im Memory: nur umformulieren, zusammenführen oder verschieben; nie entpinnen, nie verlängern, nie archivieren und nie schließen.",
     "- Keine leeren oder widersprüchlichen Ops; lieber fewer Ops.",
     "",
     "## Bestehende Notes",
@@ -192,18 +213,21 @@ export function reviewPrompt(input: ReviewPromptInput): string {
     "",
     "Antworte NUR mit einem JSON-Array von Ops. Möglich:",
     '- {"op":"update","id":"m-1","text":"- …"}  präziser formulieren (höchstens 12 Zeichen länger als das Alte)',
+    '- {"op":"merge","ids":["m-1","m-2"],"text":"- …"}  mehrere Notes zu einer zusammenführen (die erste id überlebt)',
+    '- {"op":"pin","id":"m-3","because":"…"}  Note fest pinnen (sie bleibt im Memory)',
+    '- {"op":"move","id":"m-3","topic":"…"}  Note unter ein anderes Topic verschieben',
     archiveAllowed
       ? '- {"op":"drop","id":"m-2","reason":"…"}  erledigt/veraltet ins Archiv'
       : '- {"op":"close","id":"o-1","reason":"…"}  offenen Punkt schließen',
     "",
     "Regeln:",
-    "- Nichts löschen; nur umformulieren oder mit Grund archivieren.",
-    "- Gepinnte Notes (`pin=true`) nur umformulieren, nie entpinnen und nie verlängern.",
+    "- Nichts löschen; nur umformulieren, zusammenführen oder mit Grund archivieren.",
+    "- Eine gepinnte Note (`pin=true`) bleibt im Memory: nur umformulieren, zusammenführen oder verschieben; nie entpinnen, nie verlängern, nie archivieren und nie schließen.",
     "- Höchstens 24 Ops; jeder Text höchstens 2000 Zeichen; ein Topic-Titel ist 2–60 Zeichen ohne \"#\"-Zeichen.",
     "- Text darf höchstens um 12 Zeichen wachsen. Bei Unsicherheit: keine Op.",
-    "- Widersprüche auflösen, Dopplungen zusammenfassen (über `update` mit kürzerem Text).",
+    "- Widersprüche auflösen, Dopplungen zusammenfassen (über `update` oder `merge` mit kürzerem Text).",
     input.depth === "wording"
-      ? "- Tiefe ist `wording`: archivieren ist NICHT erlaubt; nur Updates und Schließen."
+      ? "- Tiefe ist `wording`: archivieren ist NICHT erlaubt; nur umformulieren, zusammenführen, pinnen, verschieben und Schließen."
       : "- Tiefe ist `wording+archive`: archivieren erlaubt mit Grund.",
     "",
     "## Notes",

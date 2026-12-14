@@ -106,8 +106,26 @@ are written; the generator emits `fixtures/recall.json` from the pinned upstream
       cut-not-refuse) in `domain/consult.ts`; the rules line names the earlier exchanges
       only when the section is present, so the single-shot prompt stays byte-identical;
       smoke pins the caps, the marker, the grammar and the end-to-end re-feed)
-- [ ] 2.9 pin/merge/move ops + removal guard: `PIN_PROTECTED_OPS=["archive","close"]`
-      (pinned note takes no archive and no close, checked at review-ops.ts:918 equivalent)
+- [x] 2.9 pin/merge/move ops + removal guard —
+      `PIN_PROTECTED_OPS=["archive","close"]` exported from `domain/lifecycle/ops.ts`;
+      the guard fires on a pinned note before archive/close/drop apply
+      (`"<id>" ist gepinnt — eine gepinnte Note ist die eigene des Nutzers
+      und bleibt im Memory; formuliere sie um, oder lass sie, wie sie ist.`);
+      new ops: `pin` (requires non-empty `because`, stamps `pin=true` on the
+      marker, no unpin op — matches upstream "never unpin"), `merge` (first id
+      survives and keeps its id, other members leave and are archived under
+      their own ids with reason `zusammengeführt in <survivorId>`, the merged
+      note takes the pin of its members — any member pinned → `pin: "true"`,
+      growth rule measured against the SUM of members' line lengths, duplicate
+      ids refuse with `steht zweimal in "ids"`, unknown id refuses with
+      `Note "<id>" nicht gefunden`, cross-section refuses naming both sections),
+      `move` (topic required, topic rules apply, "already under this topic"
+      refused before the title rules); both worker prompts list the three new
+      ops and the pin rule at both depths
+      (grammar, `parseOps` and the prompt listings in `prompts/worker.ts`,
+      apply cases + guard in `domain/lifecycle/ops.ts`; smoke pins the
+      constants, the guard loop, the merge/move semantics and the prompt
+      listings)
 
 ## Phase 3 — monitoring (DEFERRED)
 

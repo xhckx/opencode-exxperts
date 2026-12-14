@@ -82,12 +82,13 @@ import {
   REVIEW_TOPIC_TITLE_MIN_CHARS,
   REVIEW_TOPIC_TITLE_MAX_CHARS,
   REVIEW_GROWTH_REFUSAL,
+  PIN_PROTECTED_OPS,
 } from "../src/domain/lifecycle/ops.js"
 import { applyProposal, proposalsFor, rejectProposal, undo, type LifecycleDeps } from "../src/domain/lifecycle/shared.js"
 import { remember } from "../src/domain/lifecycle/remember.js"
 import { memorize } from "../src/domain/lifecycle/memorize.js"
 import { review } from "../src/domain/lifecycle/review.js"
-import { parseOps, parseRemember } from "../src/prompts/worker.js"
+import { parseOps, parseRemember, memorizePrompt, reviewPrompt } from "../src/prompts/worker.js"
 
 const root = await mkdtemp(join(tmpdir(), "experts-smoke-"))
 
@@ -512,6 +513,155 @@ try {
   const supOver = applyOps(supBase, [{ op: "supersede", id: "m-1", topic: "Bestand", text: `- ${"x".repeat(17)}` }], "2026-03-05")
   assert.ok(supOver.warnings.some((warning) => warning.includes("Review macht Notes kürzer")))
   assert.ok(getSection(supOver.memory, "Notes").includes("- Alt"))
+
+  // --- 2.9: pin/merge/move ops + removal guard ---------------------------------
+  assert.deepEqual([...PIN_PROTECTED_OPS], ["archive", "close"])
+
+  const pinBase = [
+    "# Memory: Pin",
+    "",
+    "## Chronos",
+    "",
+    "## Notes",
+    "### A",
+    "<!-- e: id=m-1 kind=fact saved=2025-01-01 uses=0 pin=true -->",
+    "- Gepinnt",
+    "",
+    "### B",
+    "<!-- e: id=m-2 kind=fact saved=2025-01-02 uses=0 -->",
+    "- Freiheit",
+    "",
+    "## Open items",
+    "",
+    "## Waiting conversations",
+    "",
+  ].join("\n")
+
+  // A pin op carries "because" — one line saying why this note must never be
+  // tidied away — and stamps the pin on the marker.
+  const pinNoBecause = applyOps(pinBase, [{ op: "pin", id: "m-2" }], "2026-03-05")
+  assert.equal(pinNoBecause.applied.length, 0)
+  assert.ok(pinNoBecause.warnings.some((warning) => warning.includes('"because"')))
+  assert.ok(!/id=m-2[^>]*pin=true/.test(getSection(pinNoBecause.memory, "Notes")))
+  const pinSet = applyOps(pinBase, [{ op: "pin", id: "m-2", because: "Weil der Nutzer es so will" }], "2026-03-05")
+  assert.deepEqual(pinSet.applied, ["pin m-2"])
+  assert.ok(/id=m-2[^>]*uses=0 pin=true/.test(getSection(pinSet.memory, "Notes")))
+
+  // The removal guard: a pinned note takes no archive, no close and no drop.
+  // The refusal says the note is the user's own and stays in memory.
+  for (const op of [
+    { op: "archive" as const, id: "m-1", reason: "veraltet" },
+    { op: "drop" as const, id: "m-1", reason: "veraltet" },
+    { op: "close" as const, id: "m-1", reason: "erledigt" },
+  ]) {
+    const guarded = applyOps(pinBase, [op], "2026-03-05")
+    assert.equal(guarded.applied.length, 0, `${op.op} auf eine gepinnte Note`)
+    assert.ok(guarded.warnings.some((warning) => warning.includes("gepinnt")), `${op.op}-Warnung`)
+    assert.ok(getSection(guarded.memory, "Notes").includes("- Gepinnt"))
+    assert.deepEqual(guarded.archiveBlocks, [])
+  }
+  // The guard protects the pin, not the op: an unpinned note still leaves.
+  const guardFree = applyOps(pinBase, [{ op: "archive", id: "m-2", reason: "veraltet" }], "2026-03-05")
+  assert.deepEqual(guardFree.applied, ["archive m-2"])
+  assert.equal(guardFree.archiveBlocks.length, 1)
+  assert.ok(guardFree.archiveBlocks[0]?.includes("id=m-2"))
+
+  // A merge names each note once, joins the text into the first id, and the
+  // members that leave are archived under their own ids.
+  const mergeBase = pinBase
+  const mergeResult = applyOps(
+    mergeBase,
+    [{ op: "merge", ids: ["m-2", "m-1"], text: "- Zusammen" }],
+    "2026-03-05",
+  )
+  assert.deepEqual(mergeResult.applied, ["merge m-2 (ersetzt m-1)"])
+  const mergedNotes = getSection(mergeResult.memory, "Notes")
+  assert.ok(mergedNotes.includes("- Zusammen"))
+  assert.ok(!mergedNotes.includes("- Gepinnt"))
+  assert.ok(!mergedNotes.includes("- Freiheit"))
+  assert.equal(mergeResult.archiveBlocks.length, 1)
+  assert.ok(mergeResult.archiveBlocks[0]?.includes("id=m-1"))
+  // The merged note takes the pin of its members: any member pinned, the
+  // survivor is pinned.
+  assert.ok(/id=m-2[^>]*uses=0 pin=true/.test(mergedNotes))
+
+  // The growth rule holds for the sum of the members: a merged text longer than
+  // what it replaces is refused.
+  const mergeGrow = applyOps(pinBase, [{ op: "merge", ids: ["m-2", "m-1"], text: `- ${"x".repeat(32)}` }], "2026-03-05")
+  assert.equal(mergeGrow.applied.length, 0)
+  assert.ok(mergeGrow.warnings.some((warning) => warning.includes("Review macht Notes kürzer")))
+
+  // A duplicated id and an unknown id each refuse the op, and nothing is applied.
+  const mergeDup = applyOps(pinBase, [{ op: "merge", ids: ["m-2", "m-2"], text: "- Zusammen" }], "2026-03-05")
+  assert.equal(mergeDup.applied.length, 0)
+  assert.ok(mergeDup.warnings.some((warning) => warning.includes('steht zweimal in "ids"')))
+  const mergeMissing = applyOps(pinBase, [{ op: "merge", ids: ["m-2", "m-9"], text: "- Zusammen" }], "2026-03-05")
+  assert.equal(mergeMissing.applied.length, 0)
+  assert.ok(mergeMissing.warnings.some((warning) => warning.includes('Note "m-9" nicht gefunden')))
+
+  // A merge joins notes of one section: the sections are named in the refusal.
+  const crossBase = [
+    "# Memory: Cross",
+    "",
+    "## Chronos",
+    "",
+    "## Notes",
+    "### A",
+    "<!-- e: id=m-1 kind=fact saved=2025-01-01 uses=0 -->",
+    "- In den Notes",
+    "",
+    "## Open items",
+    "### B",
+    "<!-- e: id=o-1 kind=practice saved=2025-01-02 uses=0 -->",
+    "- In den offenen Punkten",
+    "",
+    "## Waiting conversations",
+    "",
+  ].join("\n")
+  const crossMerge = applyOps(
+    crossBase,
+    [{ op: "merge", ids: ["m-1", "o-1"], text: "- Zusammen" }],
+    "2026-03-05",
+  )
+  assert.equal(crossMerge.applied.length, 0)
+  assert.ok(crossMerge.warnings.some((warning) => warning.includes("Notes und Open items")))
+
+  // A move files the note under another topic; the topic rules hold, and a note
+  // that already sits under the topic is refused.
+  const moveResult = applyOps(pinBase, [{ op: "move", id: "m-2", topic: "Bestand" }], "2026-03-05")
+  assert.deepEqual(moveResult.applied, ["move m-2 (Bestand)"])
+  assert.ok(getSection(moveResult.memory, "Notes").includes("### Bestand"))
+  const moveSame = applyOps(pinBase, [{ op: "move", id: "m-2", topic: "B" }], "2026-03-05")
+  assert.equal(moveSame.applied.length, 0)
+  assert.ok(moveSame.warnings.some((warning) => warning.includes('liegt bereits unter "B"')))
+  const moveHash = applyOps(pinBase, [{ op: "move", id: "m-2", topic: "# Hack" }], "2026-03-05")
+  assert.equal(moveHash.applied.length, 0)
+  assert.ok(moveHash.warnings.some((warning) => warning.includes('ohne "#" Überschriftenzeichen')))
+
+  // The grammar: merge carries ids and text, pin carries because, move carries
+  // topic; each missing piece is a warning, not a broken op.
+  const parsedMerge = parseOps('[{"op":"merge","ids":["m-1","m-2"],"text":"- Zusammen"}]')
+  assert.deepEqual(parsedMerge.ops, [{ op: "merge", ids: ["m-1", "m-2"], text: "- Zusammen" }])
+  const parsedPin = parseOps('[{"op":"pin","id":"m-1","because":"Weil"}]')
+  assert.deepEqual(parsedPin.ops, [{ op: "pin", id: "m-1", because: "Weil" }])
+  const parsedMove = parseOps('[{"op":"move","id":"m-1","topic":"T"}]')
+  assert.deepEqual(parsedMove.ops, [{ op: "move", id: "m-1", topic: "T" }])
+  assert.equal(parseOps('[{"op":"merge","text":"- Zusammen"}]').warnings.length, 1)
+  assert.equal(parseOps('[{"op":"move","id":"m-1"}]').warnings.length, 1)
+
+  // The worker prompts name the new ops at both depths, and the pin rule is
+  // stated where the op is offered.
+  for (const depth of ["wording", "wording+archive"] as const) {
+    const prompt = reviewPrompt({ title: "R", notes: "x", openItems: "", depth })
+    assert.ok(prompt.includes('"op":"merge"'), `${depth}: merge`)
+    assert.ok(prompt.includes('"op":"pin"'), `${depth}: pin`)
+    assert.ok(prompt.includes('"op":"move"'), `${depth}: move`)
+    assert.ok(prompt.includes("gepinnte Note"), `${depth}: pin-Regel`)
+  }
+  const memorizeGrammar = memorizePrompt({ title: "M", conversation: "x", notes: "", openItems: "" })
+  assert.ok(memorizeGrammar.includes('"op":"merge"'))
+  assert.ok(memorizeGrammar.includes('"op":"pin"'))
+  assert.ok(memorizeGrammar.includes('"op":"move"'))
 
   const fatNotes = [
     "# Memory: Fat",

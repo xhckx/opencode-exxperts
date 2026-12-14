@@ -29,6 +29,14 @@ export const REVIEW_TOPIC_TITLE_MIN_CHARS = 2
 export const REVIEW_TOPIC_TITLE_MAX_CHARS = 60
 export const REVIEW_GROWTH_REFUSAL = "Review macht Notes kürzer"
 
+/**
+ * The ops a pinned note refuses: a pinned note is the user's own and stays in
+ * memory — it may be worded better, folded into another note or moved, and
+ * nothing else. "drop" is the local alias of "archive", so the guard reads it
+ * under that name.
+ */
+export const PIN_PROTECTED_OPS = ["archive", "close"] as const
+
 function truncate(value: string, max = 80): string {
   return value.length <= max ? value : `${value.slice(0, max - 1)}…`
 }
@@ -64,6 +72,15 @@ function topicTitleRefusal(title: string, label: string): string | null {
   return null
 }
 
+/**
+ * The removal guard, in the words the worker is given: a pinned note is the
+ * user's own and stays in memory — it may be worded better, folded into
+ * another note or moved, and nothing else.
+ */
+function pinnedRefusal(id: string): string {
+  return `"${id}" ist gepinnt — eine gepinnte Note ist die eigene des Nutzers und bleibt im Memory; formuliere sie um, oder lass sie, wie sie ist.`
+}
+
 function nextNoteId(entries: readonly NoteEntry[]): string {
   let max = 0
   for (const entry of entries) {
@@ -89,8 +106,10 @@ function firstLine(entry: NoteEntry): string {
 
 /**
  * Applies worker ops to a working copy of `memory`. Never deletes: `drop`/`close`
- * move content to archive blocks; `update`/`supersede` keep the text within the
- * growth slack; more ops than the cap refuse the whole batch.
+ * move content to archive blocks; `update`/`supersede`/`merge` keep the text
+ * within the growth slack; `pin` stamps the pin on the marker and the removal
+ * guard refuses `archive`/`close` on a pinned note; more ops than the cap
+ * refuse the whole batch.
  */
 export function applyOps(memory: string, ops: readonly WorkerOp[], today: string): OpsResult {
   let notes = parseNotes(getSection(memory, "Notes"))
@@ -211,6 +230,10 @@ export function applyOps(memory: string, ops: readonly WorkerOp[], today: string
           warnings.push(`close: "${op.id}" nicht gefunden.`)
           break
         }
+        if (isPinned(found.entry)) {
+          warnings.push(pinnedRefusal(op.id!))
+          break
+        }
         found.list.splice(found.index, 1)
         const reason = op.reason ?? `geschlossen: ${firstLine(found.entry)}`
         archiveBlocks.push(archiveBlock(reason, renderEntry(found.entry)))
@@ -225,11 +248,111 @@ export function applyOps(memory: string, ops: readonly WorkerOp[], today: string
           warnings.push(`${op.op}: "${op.id}" nicht gefunden.`)
           break
         }
+        if (isPinned(found.entry)) {
+          warnings.push(pinnedRefusal(op.id!))
+          break
+        }
         found.list.splice(found.index, 1)
         archiveBlocks.push(
           archiveBlock(op.reason ?? "vom Worker ins Archiv verschoben", renderEntry(found.entry)),
         )
         applied.push(`${op.op} ${op.id}`)
+        break
+      }
+
+      case "pin": {
+        const found = find(op.id!)
+        if (!found) {
+          warnings.push(`pin: Note "${op.id}" nicht gefunden.`)
+          break
+        }
+        const because = op.because?.trim() ?? ""
+        if (!because) {
+          warnings.push(
+            'pin: es gehört ein "because" dazu — eine Zeile, warum diese Note nie aufgeräumt werden darf.',
+          )
+          break
+        }
+        found.entry.attrs = { ...found.entry.attrs, pin: "true" }
+        applied.push(`pin ${op.id}`)
+        break
+      }
+
+      case "merge": {
+        const uniqueIds: string[] = []
+        let duplicate: string | null = null
+        for (const raw of op.ids ?? []) {
+          const id = raw.trim()
+          if (!id) continue
+          if (uniqueIds.includes(id)) duplicate = id
+          else uniqueIds.push(id)
+        }
+        const members: { entry: NoteEntry; list: NoteEntry[] }[] = []
+        const missing: string[] = []
+        for (const id of uniqueIds) {
+          const found = find(id)
+          if (found) members.push({ entry: found.entry, list: found.list })
+          else missing.push(id)
+        }
+        const sections = new Set(members.map((member) => (member.list === notes ? "Notes" : "Open items")))
+        const source = members.reduce((sum, member) => sum + member.entry.lines.join("\n").length, 0)
+        const next = toLines(op.text ?? "")
+        const refusals = [
+          uniqueIds.length === 0 ? 'merge: es gehört mindestens eine Note in "ids" — nenne die zusammenzuführenden Notes.' : null,
+          duplicate !== null
+            ? `merge: die Note "${duplicate}" steht zweimal in "ids"; ein merge nennt jede Note genau einmal.`
+            : null,
+          ...missing.map((id) => `merge: Note "${id}" nicht gefunden.`),
+          sections.size > 1
+            ? `merge: ein merge verbindet nur Notes einer Sektion; diese liegen in ${[...sections].join(" und ")}.`
+            : null,
+          textShapeRefusal(next.join("\n"), "merge"),
+          growthRefusal(next.join("\n"), source, "merge"),
+        ].filter((refusal): refusal is string => refusal !== null)
+        if (refusals.length > 0) {
+          warnings.push(...refusals)
+          break
+        }
+        const [survivorId, ...retiredIds] = uniqueIds
+        const anyPinned = members.some((member) => isPinned(member.entry))
+        const survivor = members[0]
+        if (survivor) {
+          survivor.entry.attrs = { ...survivor.entry.attrs, ...(anyPinned ? { pin: "true" } : {}) }
+          survivor.entry.lines = next
+        }
+        for (const id of retiredIds) {
+          const member = members.find((entry) => entry.entry.id === id)
+          if (!member) continue
+          const index = member.list.findIndex((entry) => entry.id === id)
+          if (index !== -1) member.list.splice(index, 1)
+          archiveBlocks.push(archiveBlock(`zusammengeführt in ${survivorId}`, renderEntry(member.entry)))
+        }
+        applied.push(`merge ${survivorId}${retiredIds.length > 0 ? ` (ersetzt ${retiredIds.join(", ")})` : ""}`)
+        break
+      }
+
+      case "move": {
+        const found = find(op.id!)
+        if (!found) {
+          warnings.push(`move: Note "${op.id}" nicht gefunden.`)
+          break
+        }
+        const topic = op.topic?.trim() ?? ""
+        if (!topic) {
+          warnings.push('move: es gehört ein "topic" dazu — unter welches Thema soll die Note liegen?')
+          break
+        }
+        if (found.entry.topic === topic) {
+          warnings.push(`move: Note "${op.id}" liegt bereits unter "${topic}".`)
+          break
+        }
+        const refusal = topicTitleRefusal(topic, `move ${op.id}`)
+        if (refusal) {
+          warnings.push(refusal)
+          break
+        }
+        found.entry.topic = topic
+        applied.push(`move ${op.id} (${topic})`)
         break
       }
     }
