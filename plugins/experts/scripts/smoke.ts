@@ -9,7 +9,20 @@ import { memoryStats, splitMemory } from "../src/storage/memory.js"
 import { parseArguments } from "../src/integration/commands.js"
 import { extractDate, normalizeText, recallText, countableRows } from "../src/domain/recall.js"
 import { rewriteExpertMentions } from "../src/integration/prompt-hook.js"
-import { consultExpert, formatModelRef, parseModelRef } from "../src/domain/consult.js"
+import {
+  consultExpert,
+  formatModelRef,
+  parseModelRef,
+  normalizeConsultPriorExchanges,
+} from "../src/domain/consult.js"
+import {
+  buildConsultPrompt,
+  CONSULT_QUESTION_MAX_CHARS,
+  CONSULT_MAX_STACK_EXCHANGES,
+  CONSULT_PRIOR_ANSWER_MAX_CHARS,
+  CONSULT_PRIOR_ANSWER_TRIM_MARKER,
+  CONSULT_PRIOR_ANSWER_BOUNDARY_MAX_CHARS,
+} from "../src/prompts/consult.js"
 import { readOptions } from "../src/options.js"
 import { redactSecrets } from "../src/redaction.js"
 import { estimateTokens } from "../src/storage/memory.js"
@@ -215,6 +228,134 @@ try {
   const usedAfterConsult = readUse(root, "billing")
   assert.ok((usedAfterConsult.notes["m-1"]?.hits ?? 0) >= 1)
   assert.deepEqual(usedAfterConsult.archive, {})
+
+  // --- 2.8 Staged consult: caps, trim marker, prior-exchange grammar -----------
+  assert.equal(CONSULT_QUESTION_MAX_CHARS, 4_000)
+  assert.equal(CONSULT_MAX_STACK_EXCHANGES, 20)
+  assert.equal(CONSULT_PRIOR_ANSWER_MAX_CHARS, 2_000)
+  assert.equal(CONSULT_PRIOR_ANSWER_BOUNDARY_MAX_CHARS, 16_000)
+  assert.equal(
+    CONSULT_PRIOR_ANSWER_TRIM_MARKER,
+    "[earlier answer trimmed; full text was visible in the consult card]",
+  )
+
+  const consultFixture = {
+    title: "Billing",
+    name: "billing",
+    description: "Rechnungen",
+    instructions: "",
+    memoryText: "# Memory\n\n## Notes\n\n(keine)\n",
+  }
+
+  // A single consult has no prior exchanges: the section is omitted entirely
+  // and the single-shot prompt stays unchanged.
+  const singleShot = buildConsultPrompt({
+    expert: consultFixture,
+    question: "Wie läuft das Mahnwesen?",
+    hits: [],
+    budgetTokens: 20_000,
+  })
+  assert.ok(!singleShot.prompt.includes("## Prior exchanges in this consult"))
+
+  // A question over the cap is refused with the verbatim message.
+  assert.throws(
+    () =>
+      buildConsultPrompt({
+        expert: consultFixture,
+        question: "x".repeat(CONSULT_QUESTION_MAX_CHARS + 1),
+        hits: [],
+        budgetTokens: 20_000,
+      }),
+    (error: unknown) =>
+      error instanceof Error &&
+      error.message ===
+        `consult question is too long: ${String(CONSULT_QUESTION_MAX_CHARS + 1)} characters exceeds the ${String(CONSULT_QUESTION_MAX_CHARS)}-character limit`,
+  )
+
+  // A stacked consult: the section sits ABOVE the current question, exchanges
+  // are numbered, an over-cap prior answer is re-fed trimmed with the honest
+  // marker, an at-or-under-cap answer is re-fed verbatim.
+  const longAnswer = "a".repeat(CONSULT_PRIOR_ANSWER_MAX_CHARS + 100)
+  const staged = buildConsultPrompt({
+    expert: consultFixture,
+    question: "Und jetzt?",
+    hits: [],
+    priorExchanges: [
+      { question: "Frage eins?", answerMarkdown: "Antwort eins." },
+      { question: "Frage zwei?", answerMarkdown: longAnswer },
+    ],
+    budgetTokens: 20_000,
+  })
+  assert.ok(staged.prompt.includes("## Prior exchanges in this consult"))
+  assert.ok(
+    staged.prompt.indexOf("## Prior exchanges in this consult") < staged.prompt.indexOf("## Frage"),
+  )
+  assert.ok(
+    staged.prompt.includes(
+      "These are earlier questions in this same consult and your own prior answers, re-fed so you can build on them.",
+    ),
+  )
+  assert.ok(staged.prompt.includes("### Exchange 1"))
+  assert.ok(staged.prompt.includes("### Exchange 2"))
+  assert.ok(staged.prompt.includes("Question: Frage zwei?"))
+  assert.ok(staged.prompt.includes("Antwort eins."))
+  assert.ok(
+    staged.prompt.includes(
+      `Your answer: ${longAnswer.slice(0, CONSULT_PRIOR_ANSWER_MAX_CHARS)}\n${CONSULT_PRIOR_ANSWER_TRIM_MARKER}`,
+    ),
+  )
+
+  // The wire boundary normalizes: an absent field is a single consult, the
+  // exchange list is capped and re-validated, an over-boundary answer is cut
+  // at the wire limit instead of refused.
+  assert.deepEqual(normalizeConsultPriorExchanges(undefined), [])
+  assert.throws(
+    () => normalizeConsultPriorExchanges("x" as unknown),
+    (error: unknown) => error instanceof Error && error.message === "priorExchanges must be an array",
+  )
+  const manyExchanges = Array.from({ length: CONSULT_MAX_STACK_EXCHANGES }, () => ({
+    question: "F?",
+    answerMarkdown: "A.",
+  }))
+  assert.throws(
+    () => normalizeConsultPriorExchanges(manyExchanges),
+    (error: unknown) =>
+      error instanceof Error &&
+      error.message === `priorExchanges exceeds the ${String(CONSULT_MAX_STACK_EXCHANGES)}-exchange stack cap`,
+  )
+  assert.throws(
+    () => normalizeConsultPriorExchanges([{ question: "", answerMarkdown: "A." }]),
+    /priorExchanges\[0\]\.question is required/,
+  )
+  assert.throws(
+    () => normalizeConsultPriorExchanges([{ question: "x".repeat(CONSULT_QUESTION_MAX_CHARS + 1), answerMarkdown: "A." }]),
+    /priorExchanges\[0\]\.question is too long/,
+  )
+  assert.throws(
+    () => normalizeConsultPriorExchanges([{ question: "F?", answerMarkdown: "" }]),
+    /priorExchanges\[0\]\.answerMarkdown is required/,
+  )
+  const normalizedExchange = normalizeConsultPriorExchanges([
+    { question: "F?", answerMarkdown: "b".repeat(CONSULT_PRIOR_ANSWER_BOUNDARY_MAX_CHARS + 50) },
+  ])
+  assert.equal(normalizedExchange[0]?.answerMarkdown.length, CONSULT_PRIOR_ANSWER_BOUNDARY_MAX_CHARS)
+
+  // End to end: consultExpert re-feeds the prior exchanges into the generated prompt.
+  let stagedPrompt = ""
+  await consultExpert({
+    root,
+    options,
+    name: "billing",
+    question: "Und jetzt?",
+    priorExchanges: [{ question: "Wie läuft das Mahnwesen?", answerMarkdown: "Über SAP." }],
+    generate: async (request) => {
+      stagedPrompt = request.prompt
+      return { text: "Antwort." }
+    },
+  })
+  assert.ok(stagedPrompt.includes("### Exchange 1"))
+  assert.ok(stagedPrompt.includes("Question: Wie läuft das Mahnwesen?"))
+  assert.ok(stagedPrompt.includes("Your answer: Über SAP."))
 
   // --- M3: Redaction, Events, Notes, Budget, Ops ---
   const secret = redactSecrets("Token sk-abcDEF1234567890abcd und password=geheim")

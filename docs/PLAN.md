@@ -91,7 +91,7 @@ are written; the generator emits `fixtures/recall.json` from the pinned upstream
       halves down to quarters (depth 2), a stretch still unread leaves its messages
       named in the final call; stage B is a single call — no outer retry loop,
       because local has no page-from-notes assembler and no failure-driven trigger
-- [ ] 2.8 Staged consult: exchange caps/trim markers —
+- [x] 2.8 Staged consult: exchange caps/trim markers —
       `CONSULT_QUESTION_MAX_CHARS=4_000` (error
       "consult question is too long: {len} characters exceeds the {max}-character limit"),
       `CONSULT_MAX_STACK_EXCHANGES=20`, `CONSULT_PRIOR_ANSWER_MAX_CHARS=2_000`,
@@ -101,6 +101,11 @@ are written; the generator emits `fixtures/recall.json` from the pinned upstream
       `### Exchange {n}` numbered, intro line "These are earlier questions in this same consult and
       your own prior answers, re-fed so you can build on them…"; empty section omitted entirely
       (single-shot prompt unchanged)
+      (constants, the trim and the section grammar live in `prompts/consult.ts`, the wire
+      normalizer `normalizeConsultPriorExchanges` (stack cap, per-entry caps, boundary
+      cut-not-refuse) in `domain/consult.ts`; the rules line names the earlier exchanges
+      only when the section is present, so the single-shot prompt stays byte-identical;
+      smoke pins the caps, the marker, the grammar and the end-to-end re-feed)
 - [ ] 2.9 pin/merge/move ops + removal guard: `PIN_PROTECTED_OPS=["archive","close"]`
       (pinned note takes no archive and no close, checked at review-ops.ts:918 equivalent)
 

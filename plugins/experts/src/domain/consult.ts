@@ -1,6 +1,6 @@
 import { Model } from "@opencode/plugin"
 import type { ExpertOptions } from "../options.js"
-import { buildConsultPrompt } from "../prompts/consult.js"
+import { buildConsultPrompt, CONSULT_MAX_STACK_EXCHANGES, CONSULT_QUESTION_MAX_CHARS, CONSULT_PRIOR_ANSWER_BOUNDARY_MAX_CHARS, type ConsultPriorExchange } from "../prompts/consult.js"
 import { getExpert, type ExpertDetail } from "./registry.js"
 import { countableRows, recallExpert, type RecallRow } from "./recall.js"
 import { recordUse } from "../storage/use.js"
@@ -25,6 +25,11 @@ export interface ConsultInput {
   options: ExpertOptions
   name: string
   question: string
+  /**
+   * Earlier exchanges in THIS consult, oldest-first (wire input is untrusted and
+   * gets normalized). Absent → single consult, prompt unchanged.
+   */
+  priorExchanges?: unknown
   /** Session model used when neither the expert nor the options define one. */
   sessionModel?: ModelLike | undefined
   generate: GenerateText
@@ -67,6 +72,32 @@ function asModelRef(model: ModelLike): Model.Ref {
 /** Re-parses a plain (decoded) model ref into the branded form `generate.text` expects. */
 export function toModelRef(model: ModelLike | undefined): Model.Ref | undefined {
   return model ? asModelRef(model) : undefined
+}
+
+/**
+ * Strict validation for the stacked-consult `priorExchanges` wire field. The
+ * domain stays stateless — the caller holds the history — so this is the trust
+ * boundary: reject junk, enforce the 20-exchange backstop cap, and the
+ * per-question length limit. A follow-up carries N-1 prior exchanges, so a 20th
+ * prior would make a 21st exchange; that (and above) is refused. An over-boundary
+ * answer is cut at the wire limit, not refused — long legitimate answers are
+ * re-fed truncated, matching the prompt's own trim discipline. Returns [] for an
+ * absent field (single consult).
+ */
+export function normalizeConsultPriorExchanges(raw: unknown): ConsultPriorExchange[] {
+  if (raw == null) return []
+  if (!Array.isArray(raw)) throw new Error("priorExchanges must be an array")
+  if (raw.length >= CONSULT_MAX_STACK_EXCHANGES) {
+    throw new Error(`priorExchanges exceeds the ${String(CONSULT_MAX_STACK_EXCHANGES)}-exchange stack cap`)
+  }
+  return (raw as Array<{ question?: unknown; answerMarkdown?: unknown }>).map((entry, index) => {
+    const question = String(entry?.question ?? "").trim()
+    const answerMarkdown = String(entry?.answerMarkdown ?? "").slice(0, CONSULT_PRIOR_ANSWER_BOUNDARY_MAX_CHARS)
+    if (!question) throw new Error(`priorExchanges[${String(index)}].question is required`)
+    if (question.length > CONSULT_QUESTION_MAX_CHARS) throw new Error(`priorExchanges[${String(index)}].question is too long`)
+    if (!answerMarkdown.trim()) throw new Error(`priorExchanges[${String(index)}].answerMarkdown is required`)
+    return { question, answerMarkdown }
+  })
 }
 
 /**
@@ -113,10 +144,16 @@ export async function consultExpert(input: ConsultInput): Promise<ConsultResult>
   // put in front of the model.
   recordUse(input.root, expert.name, countableRows(recall.rows))
 
+  // A stacked consult: earlier exchanges in THIS consult, re-fed into the
+  // prompt. The domain boundary validates the wire shape + backstop cap; here
+  // we only normalize into the buildConsultPrompt contract. Absent → single.
+  const priorExchanges = normalizeConsultPriorExchanges(input.priorExchanges)
+
   const built = buildConsultPrompt({
     expert,
     question: input.question,
     hits: recall.rows,
+    priorExchanges,
     budgetTokens: effectiveBudgetTokens(input.root, expert.name, input.options),
   })
 
